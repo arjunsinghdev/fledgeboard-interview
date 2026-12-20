@@ -1,0 +1,15 @@
+Neha Iyer
+neha@example.com
+
+PROJECTS
+Ward Water Monitor
+Python, MQTT, Grafana
+- Read tank levels from 18 sensors and charted them for the ward office.
+- Alerts went out an hour before a tank ran dry.
+
+Tutor Match
+React, Firebase
+- Paired 120 juniors with senior tutors by subject and free slots.
+
+SKILLS
+Python, React, Firebase

@@ -86,6 +86,24 @@ for (const [f, want] of Object.entries(FIX)) {
   const TECHWORD = /^(csv|excel|rest api|api|sql|docker|pdf|json|python|power bi|go)$/i;
   ok(!names.some((n) => TECHWORD.test(n)), `${f}: no tech word as a name`, names);
 }
+// project boundaries in other layouts: "Title - stack", stack on the next line, dates and no stack, no blank lines
+const LAYOUTS = {
+  "dash-stack.txt": [["Hostel Laundry Tracker", "Python,Flask,SQLite"], ["Library Footfall Report", "Excel,Tableau"]],
+  "stack-next-line.txt": [["Ward Water Monitor", "Python,MQTT,Grafana"], ["Tutor Match", "React,Firebase"]],
+  "dates-no-stack.txt": [["Ration Queue Planner", ""], ["Clinic Reminder Bot", ""]],
+  "no-blank-lines.txt": [["Metro Card Recharge Bot", "Node.js,Telegram"], ["Exam Seat Finder", "Kotlin,Room"], ["Campus Lost and Found", "Django,PostgreSQL"]]
+};
+for (const [f, want] of Object.entries(LAYOUTS)) {
+  const R = parse(readText(await (await fetch("fixtures/" + f)).text()));
+  const got = extractProjects(R).map((p) => [p.name, p.stack.join(",")]);
+  ok(JSON.stringify(got) === JSON.stringify(want), `${f}: projects and stacks`, { want, got });
+}
+// a sentence that happens to contain " - " is still a bullet, not a new project
+{
+  const R = parse(readText("Asha Rao\n\nPROJECTS\nPark Booking App | React\n- Built the booking flow for the city parks team\nBuilt a dashboard - reduced the weekly report time by 30 percent for the team\n"));
+  const got = extractProjects(R).map((p) => p.name);
+  ok(JSON.stringify(got) === JSON.stringify(["Park Booking App"]), "an unmarked sentence with ' - ' stays a bullet", got);
+}
 for (const n of ["CSV", "Excel", "REST API", "SQL", "Docker", "PDF", "CSV Export Tool", "Built a CSV import pipeline in Go", "JSON API", "Python Script"]) ok(!nameOK(n), `"${n}" is not a project name`);
 for (const n of ["Fledgeboard", "Stackwatch", "Sales Pulse", "Kisan Mandi App", "TypeRace", "Plant Doctor"]) ok(nameOK(n), `"${n}" is a project name`);
 

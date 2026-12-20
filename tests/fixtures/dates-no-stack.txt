@@ -1,0 +1,12 @@
+Arun Pillai
+arun@example.com
+
+PROJECTS
+Ration Queue Planner (Aug 2025 - Oct 2025)
+- Built a booking page so families could pick a slot at the ration shop.
+- Average waiting time fell from 50 minutes to 15.
+Clinic Reminder Bot, Jan 2026 - Mar 2026
+- Sent appointment reminders over SMS to 400 patients of a local clinic.
+
+SKILLS
+Java, Spring, MySQL

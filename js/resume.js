@@ -145,7 +145,7 @@ export function readText(text) {
 // ---------- into sections ----------
 const M = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
 const D1 = "(?<![\\d.])(?:" + M + "\\.?,? ?'?\\d{2,4}|(?:0?[1-9]|1[0-2])/(?:19|20)?\\d{2}|(?:19|20)\\d{2})(?![\\d.%])";
-const DR = new RegExp("(" + D1 + "\\s*(?:[-–—~]|to)\\s*(?:" + D1 + "|[Pp]resent|[Cc]urrent|[Nn]ow|[Oo]ngoing|[Tt]ill [Dd]ate|[Tt]oday)|(?:Expected |Exp\\.? )?" + D1 + ")\\s*$");
+const DR = new RegExp("(" + D1 + "\\s*(?:[-–—~]|to)\\s*(?:" + D1 + "|[Pp]resent|[Cc]urrent|[Nn]ow|[Oo]ngoing|[Tt]ill [Dd]ate|[Tt]oday)|(?:Expected |Exp\\.? )?" + D1 + ")\\s*[)\\]]?\\s*$");
 const HEADS = [
   ["summary", "text", "summary|professional summary|career summary|profile|professional profile|about|about me|objective|career objective|overview"],
   ["experience", "entries", "experience|work experience|professional experience|relevant experience|employment|employment history|work history|career history|internships?|internship experience|experience & internships|अनुभव|कार्य अनुभव"],
@@ -168,10 +168,24 @@ function headingOf(line) {
   const h = HEADS.find((x) => x.re.test(t.toLowerCase()));
   return h ? { key: h.key, type: h.type, title: t } : null;
 }
+// a line that names an entry rather than saying something: "Canteen Rush Dashboard - SQL, Power BI",
+// "Bus Tracker | React, Node". Its lead is a title (mostly capitalised, no full stop), or what
+// follows the separator is a short list (a stack), not the rest of a sentence
+function looksHead(t) {
+  const m = t.match(/^(.{2,70}?)(?:\t+|\s+\|\s+|\s+[–—-]\s+)(.+)$/);
+  if (!m) return false;
+  const lead = m[1].trim(), tail = m[2].trim();
+  if (/[.!?]$/.test(lead) || !/^[\p{Lu}\d"“]/u.test(lead)) return false;
+  const w = lead.split(/\s+/), caps = w.filter((x) => /^[\p{Lu}\d]/u.test(x)).length;
+  const items = tail.replace(/[.]$/, "").split(/\s*[,/;|]\s*/).filter(Boolean);
+  const list = items.length >= 2 && items.every((x) => x.split(/\s+/).length <= 3);
+  return w.length <= 8 && (caps / w.length >= 0.6 || list);
+}
 function entryHeader(text) {
   const m = text.match(DR);
   let dates = "", stack = "";
-  if (m) { dates = m[1].trim(); text = text.slice(0, m.index).replace(/[\s,|–—-]+$/, ""); }
+  // "Name (Aug 2025 - Oct 2025)": the brackets around the dates go too
+  if (m) { dates = m[1].trim().replace(/[)\]]+$/, ""); text = text.slice(0, m.index).replace(/[\s,|–—([-]+$/, ""); }
   // "Name (React, Node)" or "Name [Java, MySQL]": the brackets hold the stack
   const br = text.match(/^(.{2,60}?)\s*[([]([^()[\]]{2,80})[)\]]\s*$/);
   if (br && /,|\b(js|sql|api|python|java|react|go|node|flask|django|firebase|aws|docker|kotlin|swift|c\+\+|scikit|pytorch|tensorflow|opencv|pandas)\b/i.test(br[2])) { text = br[1]; stack = br[2]; }
@@ -224,9 +238,9 @@ export function parse(src) {
     }
     if (last && ent && /^[a-z(&,]/.test(t) && !URLY.test(t)) { last.t += " " + t; continue; }
     if (ent && !ent.bullets.length && !ent.org && !DR.test(t) && !URLY.test(t) && !ent.link) { ent.org = t; continue; }
-    if (ent && ent.bullets.length && !DR.test(t) && t.length > 70) { last = { t }; ent.bullets.push(last); continue; }
+    if (ent && ent.bullets.length && !DR.test(t) && t.length > 70 && !looksHead(t)) { last = { t }; ent.bullets.push(last); continue; }
     // a sentence under an entry is a bullet even without a bullet mark (lost in some PDFs)
-    if (ent && (ent.title || ent.org) && !DR.test(t) && !/\t|\s\|\s/.test(t) && t.split(/\s+/).length >= 7) { last = { t }; ent.bullets.push(last); continue; }
+    if (ent && (ent.title || ent.org) && !DR.test(t) && !/\t|\s\|\s/.test(t) && !looksHead(t) && t.split(/\s+/).length >= 7) { last = { t }; ent.bullets.push(last); continue; }
     ent = { ...entryHeader(t), bullets: [] };
     sec.entries.push(ent); last = null;
   }

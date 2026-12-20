@@ -1,0 +1,22 @@
+Kabir Mehta
+Aspiring data analyst
+kabir@example.com
+
+SUMMARY
+Final-year student who likes turning messy records into decisions.
+
+PROJECTS
+Hostel Laundry Tracker - Python, Flask, SQLite
+- Logged washer use for 300 residents and showed free machines on a small web page.
+- Cut the morning wait from about 25 minutes to 10.
+
+Library Footfall Report - Excel, Tableau
+- Combined gate counts from two semesters into one report for the librarian.
+- The library moved its quiet hours to match the busiest evenings.
+
+EXPERIENCE
+Analytics Intern, Sample Logistics (fictional) - Jan 2026 to Apr 2026
+- Wrote SQL to compare delivery times across 12 depots.
+
+SKILLS
+Python, SQL, Excel, Tableau, Flask

@@ -1,0 +1,12 @@
+Sara Khan
+sara@example.com
+
+PROJECTS
+Metro Card Recharge Bot | Node.js, Telegram API
+- Let commuters top up cards from a chat and see their balance.
+Exam Seat Finder | Kotlin, Room
+- Showed each student their exam hall and seat from the posted lists.
+Campus Lost and Found | Django, PostgreSQL
+- Matched 70 lost items to owners in the first term.
+SKILLS
+Kotlin, Django, Node.js
