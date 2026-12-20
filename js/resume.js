@@ -1,0 +1,182 @@
+// Reading a resume: a PDF, a Word file or pasted text, in the browser.
+// Adapted from Fledgeboard's resume tools (site/assets/studio-parse.js).
+
+// ---------- .docx (a zip of XML) ----------
+function unzip(buf) {
+  const u = new Uint8Array(buf), v = new DataView(buf);
+  let e = -1;
+  for (let i = u.length - 22; i >= Math.max(0, u.length - 65600); i--) if (v.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error("this doesn't look like a Word file");
+  const n = v.getUint16(e + 10, true), out = [];
+  let p = v.getUint32(e + 16, true);
+  for (let k = 0; k < n; k++) {
+    if (v.getUint32(p, true) !== 0x02014b50) throw new Error("this Word file is damaged");
+    const method = v.getUint16(p + 10, true), csize = v.getUint32(p + 20, true);
+    const nl = v.getUint16(p + 28, true), xl = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true), off = v.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u.subarray(p + 46, p + 46 + nl));
+    const start = off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true);
+    out.push({ name, method, raw: u.slice(start, start + csize) });
+    p += 46 + nl + xl + cl;
+  }
+  return out;
+}
+async function inflate(f) {
+  if (f.method === 0) return f.raw;
+  if (f.method !== 8 || typeof DecompressionStream === "undefined") throw new Error("this browser can't open Word files. Try a PDF");
+  const ds = new DecompressionStream("deflate-raw");
+  const w = ds.writable.getWriter(); w.write(f.raw); w.close();
+  return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+}
+const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+function paraText(p) {
+  let s = "";
+  const walk = (n) => {
+    for (let c = n.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType !== 1) continue;
+      if (c.namespaceURI === W && c.localName === "t") s += c.textContent;
+      else if (c.namespaceURI === W && (c.localName === "tab" || c.localName === "ptab")) s += "\t";
+      else if (c.namespaceURI === W && (c.localName === "br" || c.localName === "cr")) s += " ";
+      else if (["drawing", "pict", "Fallback", "txbxContent", "AlternateContent"].includes(c.localName)) continue;
+      else if (!(c.namespaceURI === W && ["pPr", "rPr", "instrText", "delText"].includes(c.localName))) walk(c);
+    }
+  };
+  walk(p);
+  return s;
+}
+async function readDocx(buf) {
+  const doc = unzip(buf).find((f) => f.name === "word/document.xml");
+  if (!doc) throw new Error("this doesn't look like a Word file");
+  const xml = new DOMParser().parseFromString(new TextDecoder().decode(await inflate(doc)), "application/xml");
+  if (xml.getElementsByTagName("parsererror").length) throw new Error("this Word file is damaged. Save it again in Word and retry");
+  const lines = [];
+  for (const p of xml.getElementsByTagNameNS(W, "p")) {
+    let copy = false;
+    for (let up = p.parentNode; up; up = up.parentNode) if (up.localName === "Fallback") { copy = true; break; }
+    if (copy) continue;
+    const t = paraText(p).replace(/\u00a0/g, " ");
+    if (t.trim()) lines.push({ t, bullet: p.getElementsByTagNameNS(W, "numPr").length > 0 });
+  }
+  return { kind: "docx", lines, pages: null };
+}
+
+// ---------- PDF ----------
+const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
+async function readPdf(buf) {
+  const lib = await import(PDFJS + "pdf.min.mjs");
+  lib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs";
+  const pdf = await lib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise;
+  const lines = [];
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const pg = await pdf.getPage(n);
+    const tc = await pg.getTextContent();
+    const rows = [];
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim()) continue;
+      const x = it.transform[4], y = Math.round(it.transform[5]);
+      let row = rows.find((q) => Math.abs(q.y - y) <= 2);
+      if (!row) { row = { y, items: [] }; rows.push(row); }
+      row.items.push({ x, w: it.width, s: it.str });
+    }
+    rows.sort((a, b) => b.y - a.y);
+    for (const row of rows) {
+      row.items.sort((a, b) => a.x - b.x);
+      let s = "", end = null;
+      for (const it of row.items) {
+        if (end != null) { const d = it.x - end; if (d > 40) s += "\t"; else if (d > 1.5 && !/\s$/.test(s) && !/^\s/.test(it.s)) s += " "; }
+        s += it.s; end = it.x + it.w;
+      }
+      s = s.replace(/[\ue000-\uf8ff]/g, "").replace(/[ \u00a0]+/g, " ").trim();
+      if (s) lines.push({ t: s });
+    }
+  }
+  return { kind: "pdf", lines, pages: pdf.numPages };
+}
+
+export async function readFile(file) {
+  const name = (file.name || "").toLowerCase();
+  if (file.size > 5 * 1024 * 1024) throw new Error("that file is over 5 MB. Use a smaller PDF or Word file");
+  const buf = await file.arrayBuffer();
+  if (/\.pdf$/.test(name) || file.type === "application/pdf") return readPdf(buf);
+  if (/\.docx$/.test(name)) return readDocx(buf);
+  if (/\.(txt|md)$/.test(name) || /^text\//.test(file.type)) return readText(new TextDecoder().decode(buf));
+  if (/\.doc$/.test(name)) throw new Error("old .doc files can't be read. Save it as .docx or PDF and try again");
+  throw new Error("use a PDF, a Word (.docx) or a text file");
+}
+export function readText(text) {
+  const lines = text.replace(/\r/g, "").split("\n").map((t) => ({ t: t.replace(/\s+$/, "") })).filter((l) => l.t.trim());
+  return { kind: "text", lines, pages: null };
+}
+
+// ---------- into sections ----------
+const M = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
+const D1 = "(?<![\\d.])(?:" + M + "\\.?,? ?'?\\d{2,4}|(?:0?[1-9]|1[0-2])/(?:19|20)?\\d{2}|(?:19|20)\\d{2})(?![\\d.%])";
+const DR = new RegExp("(" + D1 + "\\s*(?:[-–—~]|to)\\s*(?:" + D1 + "|[Pp]resent|[Cc]urrent|[Nn]ow|[Oo]ngoing|[Tt]ill [Dd]ate|[Tt]oday)|(?:Expected |Exp\\.? )?" + D1 + ")\\s*$");
+const HEADS = [
+  ["summary", "text", "summary|professional summary|career summary|profile|professional profile|about|about me|objective|career objective|overview"],
+  ["experience", "entries", "experience|work experience|professional experience|relevant experience|employment|employment history|work history|career history|internships?|internship experience"],
+  ["education", "entries", "education|academic background|academics|educational qualifications?|academic qualifications?|qualifications"],
+  ["projects", "entries", "projects|academic projects|personal projects|key projects|selected projects|project experience"],
+  ["skills", "list", "skills|technical skills|core skills|key skills|skills & tools|skills and tools|tools|technologies|tech stack|core competencies|competencies|areas of expertise|skill set"],
+  ["certifications", "list", "certifications?|certificates?|licenses?|courses|coursework|relevant coursework|trainings?"],
+  ["awards", "list", "awards|honou?rs|achievements|accomplishments|awards & achievements"],
+  ["leadership", "entries", "leadership|positions? of responsibility|extra[- ]?curricular(?: activities)?|activities|volunteer(?:ing| experience)?"],
+  ["other", "list", "publications|research|languages|interests|hobbies|references"]
+].map((h) => ({ key: h[0], type: h[1], re: new RegExp("^(?:" + h[2] + ")$", "i") }));
+const BUL = /^\s*(?:[•●▪◦‣∙·○■□➢➤►▶✓✔\-*–—]|\d{1,2}[.)])\s+/;
+
+function headingOf(line) {
+  const t = line.t.replace(/[:\-–—_|•·]+$/, "").replace(/^[\s#*]+|\s+$/g, "").replace(/\s+/g, " ");
+  if (!t || t.length > 40 || line.bullet) return null;
+  const h = HEADS.find((x) => x.re.test(t.toLowerCase()));
+  return h ? { key: h.key, type: h.type, title: t } : null;
+}
+function entryHeader(text) {
+  const m = text.match(DR);
+  let dates = "";
+  if (m) { dates = m[1].trim(); text = text.slice(0, m.index).replace(/[\s,|–—-]+$/, ""); }
+  let parts = text.split(/\t+|\s+\|\s+|\s+[–—]\s+|\s+-\s+/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length === 1 && / at /.test(parts[0])) parts = parts[0].split(/ at /);
+  else if (parts.length === 1) { const c = parts[0].split(/,\s+/); if (c.length >= 2 && c[0].length < 60) parts = [c[0], c.slice(1).join(", ")]; }
+  return { title: parts[0] || "", org: parts[1] || "", dates };
+}
+
+// name, sections with entries (title, org, dates, bullets), skills, plain text
+export function parse(src) {
+  const R = { name: "", headline: "", sections: [], skills: [], text: src.lines.map((l) => l.t).join("\n"), kind: src.kind, pages: src.pages };
+  let i = 0;
+  const head = [];
+  while (i < src.lines.length && !headingOf(src.lines[i])) head.push(src.lines[i++]);
+  for (const l of head) {
+    const t = l.t.trim();
+    if (/@|\+?\d[\d\s().-]{7,}|linkedin|github|https?:/i.test(t)) continue;
+    if (!R.name && t.length <= 40 && !/\d/.test(t)) R.name = t;
+    else if (!R.headline && t.length <= 90) R.headline = t;
+  }
+  let sec = null, ent = null, last = null;
+  for (; i < src.lines.length; i++) {
+    const l = src.lines[i], h = headingOf(l);
+    if (h) { sec = { ...h, text: "", entries: [], items: [] }; R.sections.push(sec); ent = null; last = null; continue; }
+    const isB = l.bullet || BUL.test(l.t), t = l.t.replace(BUL, "").trim();
+    if (sec.type === "text") { sec.text += (sec.text ? " " : "") + t; continue; }
+    if (sec.type === "list") {
+      const c = t.match(/^([^:]{2,40}):\s*(.+)$/);
+      sec.items.push(c ? c[2] : t);
+      continue;
+    }
+    if (isB) {
+      if (!ent) { ent = { title: "", org: "", dates: "", bullets: [] }; sec.entries.push(ent); }
+      last = { t }; ent.bullets.push(last);
+      continue;
+    }
+    if (last && ent && /^[a-z(&,]/.test(t)) { last.t += " " + t; continue; }
+    if (ent && !ent.bullets.length && !ent.org && !DR.test(t)) { ent.org = t; continue; }
+    if (ent && ent.bullets.length && !DR.test(t) && t.length > 70) { last = { t }; ent.bullets.push(last); continue; }
+    ent = { ...entryHeader(t), bullets: [] };
+    sec.entries.push(ent); last = null;
+  }
+  const sk = R.sections.find((s) => s.key === "skills");
+  if (sk) R.skills = sk.items.join(", ").split(/\s*[,;|•·/]\s*|\s{2,}|\t/).map((x) => x.replace(/\(.*?\)/g, "").trim()).filter((x) => x && x.length <= 30);
+  return R;
+}
+
+export function section(R, key) { return R.sections.find((s) => s.key === key); }
