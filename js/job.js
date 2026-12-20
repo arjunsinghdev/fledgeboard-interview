@@ -10,7 +10,7 @@ export async function fetchJob(key) {
   const [board, slug, ...rest] = key.split("/");
   const id = rest.join("/");
   if (!/^[\w.-]+$/.test(slug || "") || !id) throw new Error("that job link isn't complete");
-  const get = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(r.status === 404 ? "the job is closed or gone" : "HTTP " + r.status); return r.json(); };
+  const get = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error(r.status === 404 ? "the job is closed or gone" : "HTTP " + r.status); return r.json(); };
   let j;
   if (board === "greenhouse") {
     const d = await get(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs/${encodeURIComponent(id)}`);

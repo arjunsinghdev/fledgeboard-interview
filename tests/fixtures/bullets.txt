@@ -1,0 +1,16 @@
+Sneha Iyer
+ML Engineer
+
+Projects
+Plant Doctor | PyTorch, FastAPI    2024
+• Detects 38 leaf diseases from a phone photo with 94% accuracy
+▪ Serves 1,000 predictions a day on a free GPU tier
+Resume Ranker | Python, spaCy
+– Ranks resumes against a job description; recruiters cut screening time by 60%
+* Built the scoring model and the Streamlit UI
+Hostel Mess Feedback | Flask, SQLite
+1. Collected 2,400 ratings in one semester
+2) Weekly report emailed to the warden
+
+Skills
+Python, PyTorch, FastAPI, spaCy, Flask

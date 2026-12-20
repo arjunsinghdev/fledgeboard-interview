@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>parse harness</title></head>
+<body><input type="file" id="f" multiple><pre id="out"></pre>
+<script type="module">
+// Test page: parses files given to #f and exposes window.parseFiles() results.
+import { readFile, parse } from "../js/resume.js";
+let projects = null;
+try { projects = await import("../js/projects.js"); } catch (e) {}
+window.parseFile = async (file) => {
+  const R = parse(await readFile(file));
+  const sec = R.sections.map((s) => ({ key: s.key, title: s.title, entries: (s.entries || []).map((e) => ({ title: e.title, org: e.org, dates: e.dates, bullets: e.bullets.length })) }));
+  return { sections: sec, projects: projects ? projects.extractProjects(R) : null };
+};
+window.ready = true;
+</script></body></html>

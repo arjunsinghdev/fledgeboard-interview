@@ -1,10 +1,15 @@
-// Fledgeboard Interview: the screens and the interview loop.
-import { readFile, readText, parse, section } from "./resume.js";
-import { ROLES, roleOf, plan, checkResume, jobSkills } from "./planner.js";
-import { report, asText } from "./analyze.js";
-import { canListen, canSpeak, loadVoices, rankVoices, speak, cancelSpeech, openMic, micLevel, closeMic, Listener } from "./voice.js";
+// Fledgeboard Interview: the screens and the conversation.
+import { readFile, readText, parse } from "./resume.js";
+import { ROLES, ROUNDS, roleOf, plan, checkResume, jobSkills, ack, thinking, roundFor } from "./planner.js";
+import { report, asText, threads, wordCount } from "./analyze.js";
+import { canListen, canSpeak, loadVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, speak, cancelSpeech, openMic, micLevel, closeMic, Listener, localStatus, installLocal } from "./voice.js";
 import { Brain, builtIn, gpu, modelCached } from "./brain.js";
-import { mountPip, pipState, pipLevel } from "./pip.js";
+import { mountPip, pipState } from "./pip.js";
+import { PERSONAS, mountFace, faceState, faceWord, faceLevel } from "./personas.js";
+import { LANGS, say, r, badDay, hasQuestion } from "./lang.js";
+import { intentOf, langOf, newThread, next, line, answerAsk, rephrase, hint, norm, forPersona, unknownNames, allowedNames, silenceNeeded } from "./convo.js";
+import { extractProjects, techIn, nameOK } from "./projects.js";
+import { readBucket, profile, match, summary, questions as bucketQs, readiness } from "./buckets.js";
 import * as store from "./store.js";
 import { fetchJob } from "./job.js";
 
@@ -12,11 +17,18 @@ const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, Math.floor(s % 60))).padStart(2, "0")}`;
+const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 
 const st = {
-  resume: null, job: null, minutes: store.pref("minutes", 30), style: store.pref("style", "realistic"), auto: store.pref("auto", true),
-  voice: store.pref("voice", ""), micOK: false, cam: false, brain: new Brain(), tierWanted: 1
+  resume: null, job: null, bucket: null, minutes: store.pref("minutes", 30), style: store.pref("style", "realistic"), pace: store.pref("pace", "auto"), review: store.pref("review", false),
+  lang: store.pref("lang", "en"), persona: store.pref("persona", "meera"), round: store.pref("round", "auto"), voice: "", voicePicked: false,
+  micOK: false, cam: false, brain: new Brain(), localRec: false
 };
+if (!LANGS[st.lang]) st.lang = "en";
+if (!PERSONAS[st.persona]) st.persona = "meera";
+if (st.pace !== "own") st.pace = "auto";
+const persona = () => PERSONAS[st.persona];
+const badNames = []; // anything said that names a project from nowhere (should stay empty)
 
 // ---------- theme, toast ----------
 $("theme").addEventListener("click", () => {
@@ -24,33 +36,31 @@ $("theme").addEventListener("click", () => {
   document.documentElement.dataset.theme = dark ? "light" : "dark";
   store.setPref("theme", document.documentElement.dataset.theme);
 });
-function toast(m) { const t = $("toast"); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3200); }
+function toast(m, ms = 3600) { const t = $("toast"); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms); }
 
-["pip-hero", "pip-setup", "pip-talk"].forEach((id) => mountPip($(id)));
+mountPip($("pip-hero"));
 document.querySelector(".brand__mark").innerHTML = '<svg viewBox="0 0 32 32"><rect width="32" height="32" rx="9"/><ellipse cx="15" cy="17.5" rx="8.5" ry="8" fill="#fff"/><circle cx="18.5" cy="14.5" r="1.6" fill="#1b1a17"/><path d="M23 15.5 28 17.5 23 19Z" fill="#f2a024"/></svg>';
 
 // ---------- routing ----------
 const VIEWS = ["home", "check", "setup", "talk", "report", "history"];
 function route() {
   const h = location.hash.replace(/^#\/?/, "");
-  let [name, arg] = h.split("/");
+  let [name, arg] = h.split(/[/?]/);
   if (!VIEWS.includes(name)) name = "home";
-  if (talking && name !== "talk") { if (!confirmLeave()) { history.replaceState(null, "", "#/talk"); return; } }
+  if (talking && name !== "talk") { endInterview(true); }
   if (name === "talk" && !talking) name = st.resume || st.noResume ? "setup" : "home";
-  if ((name === "check") && !st.resume) name = "home";
+  if (name === "check" && !st.resume) name = "home";
   if (name === "setup" && !st.resume && !st.noResume) name = "home";
-  for (const v of VIEWS) $("v-" + (v === "talk" ? "talk" : v)).hidden = v !== name;
+  for (const v of VIEWS) $("v-" + v).hidden = v !== name;
   if (name === "home") drawHome();
   if (name === "check") drawCheck();
   if (name === "setup") drawSetup();
   if (name === "report") drawReport(arg);
   if (name === "history") drawHistory();
   window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
-  const h2 = document.querySelector(`[data-view="${name}"] h2, [data-view="${name}"] h1`);
+  const h2 = document.querySelector(`[data-view="${name}"] h2`);
   if (h2 && name !== "home") { h2.tabIndex = -1; h2.focus({ preventScroll: true }); }
 }
-// leaving the interview screen ends it and keeps what was said
-function confirmLeave() { endInterview(true); return true; }
 window.addEventListener("hashchange", route);
 document.addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) location.hash = g.dataset.go; });
 
@@ -85,14 +95,16 @@ async function useFile(f) {
     $("hero-bubble").textContent = "Hmm, I couldn't read that one.";
   } finally { drop.classList.remove("is-busy"); pipState($("pip-hero"), "idle"); }
 }
-function setResume(R, name) {
+function setResume(R, name, projects) {
   R.file = name;
+  R.projects = (projects || extractProjects(R)).map((p) => (p.name && !nameOK(p.name) && !p.added ? { ...p, name: "", unnamed: true } : p));
   st.resume = R; st.noResume = false;
-  store.setPref("resume", { file: name, text: R.text.slice(0, 40000), kind: R.kind, at: Date.now() });
+  store.setPref("resume", { file: name, text: R.text.slice(0, 40000), kind: R.kind, at: Date.now(), projects: R.projects });
   if (!$("role").value) $("role").value = guessRole(R);
   location.hash = "#/check";
 }
 function guessRole(R) {
+  if (st.bucket && st.bucket.prof.familyName) return st.bucket.prof.familyName;
   const first = R.sections.find((s) => s.key === "experience");
   const t = R.headline || (first && first.entries[0] && first.entries[0].title) || "";
   const k = roleOf(t);
@@ -105,29 +117,146 @@ function drawHome() {
   box.textContent = "";
   box.append(el("span", null, "Last time: "), el("b", null, last.file || "your resume"), " ");
   const b = el("button", "textbtn", "Use it again"); b.type = "button";
-  b.addEventListener("click", () => { const R = parse(readText(last.text)); R.kind = last.kind; setResume(R, last.file); });
+  b.addEventListener("click", () => { const R = parse(readText(last.text)); R.kind = last.kind; setResume(R, last.file, last.projects); });
   const x = el("button", "textbtn muted", "Forget it"); x.type = "button";
   x.addEventListener("click", () => { store.setPref("resume", null); drawHome(); });
   box.append(b, " · ", x);
 }
 
-// ---------- resume check ----------
+// ---------- from Fledgeboard: the job, the saved resume, a job bucket; each only if the person wants it ----------
+const FB = "https://arjunsinghdev.github.io";
+const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const FB_ORIGINS = LOCAL ? [FB, "http://127.0.0.1:8000"] : [FB];
+function decodeSafe(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
+const hp = new URLSearchParams((location.hash.split("?")[1] || ""));
+const fromFb = hp.get("from") === "fb" && !!window.opener;
+const preBucket = hp.get("bucket") || "";
+if (hp.get("job")) sessionStorage.setItem("fbi_job", decodeSafe(hp.get("job")));
+if (fromFb && (hp.get("cv") === "1" || hp.get("bk") === "1" || preBucket)) {
+  $("fb-card").hidden = false;
+  $("fb-cv").hidden = hp.get("cv") !== "1";
+  $("fb-bk").hidden = !(hp.get("bk") === "1" || preBucket);
+  $("fb-job").textContent = hp.get("job") ? "· the job you opened is already added" : "";
+}
+// asks the Fledgeboard tab for something; only a reply from it, of the right type, counts
+function fbAsk(type, replyType, ms = 6000) {
+  return new Promise((resolve, reject) => {
+    if (!window.opener) return reject(new Error("no opener"));
+    const t = setTimeout(() => { window.removeEventListener("message", on); reject(new Error("timeout")); }, ms);
+    function on(e) {
+      if (!FB_ORIGINS.includes(e.origin) || e.source !== window.opener || !e.data || e.data.type !== replyType) return;
+      clearTimeout(t); window.removeEventListener("message", on); resolve(e.data);
+    }
+    window.addEventListener("message", on);
+    for (const o of FB_ORIGINS) { try { window.opener.postMessage({ type }, o); } catch (e) {} }
+  });
+}
+function fbFail() { const e = $("fb-err"); e.textContent = "Couldn't get it from Fledgeboard. Upload or paste it instead."; e.hidden = false; $("fb-use").disabled = false; $("fb-use").textContent = "Try again"; }
+$("fb-use").addEventListener("click", async () => {
+  $("fb-err").hidden = true; $("fb-use").disabled = true; $("fb-use").textContent = "Getting it…";
+  try {
+    const d = await fbAsk("fbi:want-resume", "fbi:resume");
+    const text = typeof d.text === "string" ? d.text.trim() : "";
+    if (!text) return fbFail();
+    $("fb-cv").hidden = true; fbCardCheck();
+    setResume(parse(readText(text)), "Your Fledgeboard resume");
+  } catch (e) { fbFail(); }
+});
+$("fb-no").addEventListener("click", () => { $("fb-cv").hidden = true; fbCardCheck(); });
+$("bk-no").addEventListener("click", () => { $("fb-bk").hidden = true; fbCardCheck(); });
+$("bk-use").addEventListener("click", () => askBuckets(""));
+function fbCardCheck() { if ($("fb-cv").hidden && $("fb-bk").hidden && !st.bucket) $("fb-card").hidden = true; }
+const clean = (s, n = 200) => (typeof s === "string" ? s.slice(0, n) : "");
+async function askBuckets(pre) {
+  const err = $("bk-err"), list = $("bk-list"), note = $("bk-t");
+  err.hidden = true; $("bk-use").disabled = true; note.textContent = "Asking Fledgeboard…";
+  let data;
+  try { data = await fbAsk("fbi:want-buckets", "fbi:buckets"); }
+  catch (e) { $("bk-use").disabled = false; note.textContent = ""; err.textContent = "Couldn't get your buckets from Fledgeboard. Is its tab still open?"; err.hidden = false; return; }
+  const buckets = (Array.isArray(data.buckets) ? data.buckets : []).slice(0, 50).map((b) => ({
+    id: String(b.id ?? "").slice(0, 80), name: clean(b.name, 80) || "Untitled bucket", made: b.made,
+    jobs: (Array.isArray(b.jobs) ? b.jobs : []).slice(0, 50).map((j) => ({ key: clean(j.key, 300), title: clean(j.title, 200), company: clean(j.company, 120), url: clean(j.url, 500), board: clean(j.board, 30), text: clean(j.text, 20000) })).filter((j) => j.key || j.text)
+  })).filter((b, i, all) => b.jobs.length && b.id && all.findIndex((x) => x.id === b.id) === i);
+  $("bk-use").disabled = false;
+  if (!buckets.length) { note.textContent = "There are no job buckets with jobs on Fledgeboard yet."; return; }
+  note.textContent = "";
+  list.textContent = ""; list.hidden = false;
+  buckets.forEach((b) => {
+    const lab = el("label", "bk"), inp = el("input"); inp.type = "radio"; inp.name = "bk-pick"; inp.value = b.id;
+    if (b.id === pre) inp.checked = true;
+    lab.append(inp, el("b", null, b.name), el("span", "muted", ` ${b.jobs.length} job${b.jobs.length > 1 ? "s" : ""}`));
+    list.appendChild(lab);
+  });
+  const go = el("button", "btn", "Use this bucket"); go.type = "button";
+  go.addEventListener("click", () => { const c = list.querySelector("input:checked"); if (!c) { note.textContent = "Pick a bucket first."; return; } useBucket(buckets.find((b) => b.id === c.value)); });
+  list.appendChild(go);
+  const p = buckets.find((b) => b.id === pre);
+  if (p) useBucket(p);
+}
+async function useBucket(b) {
+  const note = $("bk-t");
+  $("bk-err").hidden = true;
+  note.textContent = `Reading the jobs in “${b.name}”…`;
+  const read = await readBucket(b, { onProgress: (d, n) => (note.textContent = `Reading ${d} of ${n} jobs…`) });
+  const usable = read.jobs.filter((j) => j.text || j.title);
+  if (!usable.length) { note.textContent = ""; const e = $("bk-err"); e.textContent = "None of the jobs in that bucket could be read. Try another bucket, or add a job on the setup screen."; e.hidden = false; return; }
+  st.bucket = { id: b.id, name: b.name, jobs: usable, total: read.total, prof: profile(usable) };
+  note.textContent = `Using “${b.name}”: ${usable.length} job${usable.length > 1 ? "s" : ""} read${read.total > usable.length ? ` of ${read.total}` : ""}${read.failed ? `, ${read.failed} couldn't be opened` : ""}. Now add your resume, or practise without one.`;
+  $("bk-list").hidden = true;
+  if (!$("role").value && st.bucket.prof.familyName) $("role").value = st.bucket.prof.familyName;
+}
+if (fromFb && preBucket) askBuckets(preBucket);
+
+// ---------- what was understood: projects ----------
 function drawCheck() {
   const R = st.resume, c = checkResume(R);
   $("cv-name").textContent = R.name || R.file || "Your resume";
   $("cv-meta").textContent = `· ${R.file || ""}${R.pages ? ` · ${R.pages} page${R.pages > 1 ? "s" : ""}` : ""}`;
   const ul = $("cv-notes"); ul.textContent = "";
   for (const n of c.notes) ul.appendChild(el("li", n.good ? "ok" : n.bad ? "bad" : "warn", n.t));
+  drawProjects();
   const tp = $("cv-topics"); tp.textContent = "";
-  const items = [];
-  for (const s of R.sections) if (["experience", "projects", "leadership"].includes(s.key)) for (const e of s.entries) if (e.title || e.org) items.push([s.title, [e.title, e.org].filter(Boolean).join(" · ")]);
-  items.slice(0, 5).forEach(([k, v]) => { const li = el("li"); li.append(el("span", "muted", k), el("b", null, v)); tp.appendChild(li); });
-  if (R.skills.length) { const li = el("li"); li.append(el("span", "muted", "Skills"), el("b", null, R.skills.slice(0, 8).join(", "))); tp.appendChild(li); }
-  if (!tp.childNodes.length) tp.appendChild(el("li", "muted", "Not much to go on: Pip will ask general and behavioural questions."));
+  for (const s of R.sections) if (s.key === "experience") for (const e of s.entries) if (!e.project && (e.title || e.org)) { const li = el("li"); li.append(el("span", "muted", s.title), el("b", null, [e.title, e.org].filter(Boolean).join(" · "))); tp.appendChild(li); }
+  if (R.skills.length) { const li = el("li"); li.append(el("span", "muted", "Skills"), el("b", null, R.skills.slice(0, 10).join(", "))); tp.appendChild(li); }
+  if (!tp.childNodes.length) tp.appendChild(el("li", "muted", "Nothing else to go on."));
 }
+function saveProjects() { const last = store.pref("resume", null); if (last) { last.projects = st.resume.projects; store.setPref("resume", last); } }
+function drawProjects() {
+  const ps = st.resume.projects || [], ul = $("cv-projects"); ul.textContent = "";
+  if (!ps.length) ul.appendChild(el("li", "muted", "No projects were found. Add one below, or the interview will use your other experience."));
+  ps.forEach((p, i) => {
+    const li = el("li", "proj" + (p.unnamed ? " is-unnamed" : ""));
+    const name = el("input", "proj__name"); name.value = p.name; name.placeholder = "Name this project"; name.setAttribute("aria-label", p.unnamed ? "Name for an unnamed project" : "Project name");
+    const stack = el("input", "proj__stack"); stack.value = p.stack.join(", "); stack.placeholder = "Stack, e.g. Go, React"; stack.setAttribute("aria-label", "Stack for " + (p.name || "this project"));
+    name.addEventListener("change", () => { const v = name.value.trim(); if (v) { p.name = v; p.unnamed = false; p.added = true; li.classList.remove("is-unnamed"); } saveProjects(); });
+    stack.addEventListener("change", () => { p.stack = stack.value.split(/\s*,\s*/).filter(Boolean); saveProjects(); });
+    const meta = el("div", "proj__meta");
+    if (p.unnamed) meta.appendChild(el("span", "tag warn", "no clear name: type it above"));
+    if (p.from === "work") meta.appendChild(el("span", "tag", "at work" + (p.parent ? ": " + p.parent : "")));
+    p.metrics.forEach((m) => meta.appendChild(el("span", "tag ok", m)));
+    if (p.links.length) meta.appendChild(el("span", "tag", "link"));
+    if (!p.metrics.length) meta.appendChild(el("span", "tag warn", "no numbers"));
+    const x = el("button", "iconbtn proj__x", "×"); x.type = "button"; x.setAttribute("aria-label", "Remove " + (p.name || "this project"));
+    x.addEventListener("click", () => { ps.splice(i, 1); saveProjects(); drawProjects(); });
+    li.append(name, x, stack, meta);
+    if (p.purpose) li.appendChild(el("p", "proj__what", p.purpose));
+    ul.appendChild(li);
+  });
+}
+$("ap-add").addEventListener("click", () => {
+  const name = $("ap-name").value.trim();
+  if (!name) { $("ap-name").focus(); return; }
+  const what = $("ap-what").value.trim(), stack = $("ap-stack").value.split(/\s*,\s*/).filter(Boolean);
+  const metrics = (what.match(/\d[\d,.]*\s?(%|k\b|ms\b|users|students|people|customers)?/gi) || []).map((x) => x.trim()).filter((x) => x.length > 1);
+  st.resume.projects = st.resume.projects || [];
+  st.resume.projects.unshift({ name, purpose: what, stack: stack.length ? stack : techIn(what), stackGiven: true, role: "", metrics, links: [], dates: "", bullets: what ? [what] : [], from: "projects", parent: "", added: true });
+  ["ap-name", "ap-stack", "ap-what"].forEach((id) => ($(id).value = ""));
+  $("addproj").open = false;
+  saveProjects(); drawProjects();
+});
 
 // ---------- setup ----------
-let setupReady = false, stopMeter = null;
+let setupReady = false, stopMeter = null, setPaceSeg = null;
 function seg(id, value, onPick) {
   const g = $(id);
   const set = (v) => g.querySelectorAll("button").forEach((b) => { const on = b.dataset.v === String(v); b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; });
@@ -139,27 +268,58 @@ function seg(id, value, onPick) {
     const n = bs[(i + (/Right|Down/.test(e.key) ? 1 : bs.length - 1)) % bs.length];
     n.click(); n.focus(); e.preventDefault();
   });
+  return set;
+}
+function drawPersonas() {
+  const box = $("personas"); box.textContent = "";
+  for (const p of Object.values(PERSONAS)) {
+    const b = el("button", "persona"); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = p.id;
+    const f = el("span", "face face--mini"); mountFace(f, p.id);
+    const t = el("span", "persona__t"); t.append(el("b", null, p.name), el("span", "muted", p.role.en), el("span", "persona__blurb", p.blurb));
+    b.append(f, t); box.appendChild(b);
+  }
+  return seg("personas", st.persona, (v) => { st.persona = v; store.setPref("persona", v); st.voicePicked = false; paintPersona(); fillVoices(); drawPlan(); });
+}
+function paintPersona() {
+  const p = persona();
+  mountFace($("face-setup"), p.id);
+  $("who-name").textContent = p.name; $("who-role").textContent = p.role.en;
+}
+function setPace(v) {
+  st.pace = v === "own" ? "own" : "auto"; store.setPref("pace", st.pace);
+  if (setPaceSeg) setPaceSeg(st.pace);
+  $("t-pace").textContent = st.pace === "auto" ? "Natural" : "Own pace";
+  $("t-pace").title = st.pace === "auto" ? "Natural conversation: replies when you finish. Click to switch to your own pace." : "Own pace: the next question comes when you press Done. Click to switch to natural conversation.";
+  hideCue();
+  if (talking && phase === "listening") setState(typed ? "idle" : "listening", listenLabel());
 }
 async function drawSetup() {
   $("setup-back").onclick = () => (location.hash = st.resume ? "#/check" : "#/");
   if (!setupReady) {
     setupReady = true;
-    const dl = $("roles"); Object.values(ROLES).forEach((r) => { const o = el("option"); o.value = r; dl.appendChild(o); });
+    const dl = $("roles"); Object.values(ROLES).forEach((x) => { const o = el("option"); o.value = x; dl.appendChild(o); });
+    const rs = $("round"); for (const [k, v] of Object.entries(ROUNDS)) { const o = el("option", null, v); o.value = k; rs.appendChild(o); }
+    rs.value = ROUNDS[st.round] ? st.round : "auto";
+    rs.addEventListener("change", () => { st.round = rs.value; store.setPref("round", st.round); drawPlan(); });
+    drawPersonas(); paintPersona();
+    seg("lang", st.lang, (v) => { st.lang = v; store.setPref("lang", v); st.voicePicked = false; fillVoices(); drawPlan(); recOptions(); });
     seg("len", st.minutes, (v) => { st.minutes = +v; store.setPref("minutes", st.minutes); drawPlan(); });
     seg("style", st.style, (v) => { st.style = v; store.setPref("style", v); drawPlan(); });
-    $("auto").checked = st.auto;
-    $("auto").addEventListener("change", () => { st.auto = $("auto").checked; store.setPref("auto", st.auto); });
+    setPaceSeg = seg("pace", st.pace, (v) => { setPace(v); drawPlan(); });
+    setPace(st.pace);
+    $("review").checked = st.review;
+    $("review").addEventListener("change", () => { st.review = $("review").checked; store.setPref("review", st.review); });
     $("role").addEventListener("change", drawPlan);
-    const vs = rankVoices(await loadVoices()), sel = $("voice");
-    if (!vs.length) { sel.hidden = true; $("voice-test").disabled = !canSpeak; }
-    vs.forEach((v) => { const o = el("option", null, `${v.name.replace(/^(Microsoft|Google)\s*/, "")} (${v.lang})${v.localService === false ? " · online: sends Pip's lines to " + (/google/i.test(v.name) ? "Google" : /microsoft/i.test(v.name) ? "Microsoft" : "a speech service") : ""}`); o.value = v.name; sel.appendChild(o); });
-    if (st.voice && vs.some((v) => v.name === st.voice)) sel.value = st.voice; else if (vs[0]) st.voice = vs[0].name;
-    sel.addEventListener("change", () => { st.voice = sel.value; store.setPref("voice", st.voice); });
+    $("company").addEventListener("change", drawPlan);
+    await loadVoices();
+    fillVoices();
+    $("voice").addEventListener("change", () => { st.voice = $("voice").value; st.voicePicked = true; });
     $("voice-test").addEventListener("click", () => {
-      const p = $("pip-setup");
-      speak("Hi, I'm Pip. I'll be your interviewer today. Can you hear me clearly?", { voiceName: st.voice, onStart: () => pipState(p, "talking"), onEnd: () => pipState(p, "idle") });
+      const f = $("face-setup"), p = persona();
+      speak(p.intro[st.lang] + " " + say("smalltalk", st.lang), { voiceName: st.voice, lang: st.lang, onStart: () => faceState(f, "talking"), onEnd: () => faceState(f, "idle"), onWord: () => faceWord(f) });
     });
     $("mic-btn").addEventListener("click", askMic);
+    $("mic-test").addEventListener("click", micCheck);
     $("cam").addEventListener("change", async () => {
       st.cam = $("cam").checked;
       if (st.cam) {
@@ -171,39 +331,109 @@ async function drawSetup() {
     $("job-get").addEventListener("click", readJobLink);
     $("job-text").addEventListener("change", () => {
       const t = $("job-text").value.trim();
-      st.job = t.length > 120 ? { title: "", company: "", text: t.slice(0, 20000), key: "text" } : (st.job && st.job.key !== "text" ? st.job : null);
+      st.job = t.length > 120 ? { title: "", company: $("company").value.trim(), text: t.slice(0, 20000), key: "text" } : (st.job && st.job.key !== "text" ? st.job : null);
       jobNote(); drawPlan();
     });
-    const m = location.hash.match(/job=([^&]+)/) || (sessionStorage.getItem("fbi_job") ? [0, sessionStorage.getItem("fbi_job")] : null);
-    if (m) { $("job-link").value = decodeSafe(m[1]); $("jobbox").open = true; readJobLink(); }
-    if (!canListen) $("mic-t").textContent = "This browser can't turn speech into text (Firefox can't). You'll type your answers; Pip still speaks.";
-    tiers();
+    const key = sessionStorage.getItem("fbi_job");
+    if (key) { $("job-link").value = key; $("jobbox").open = true; readJobLink(); }
+    if (!canListen) $("mic-t").textContent = "This browser can't turn speech into text (Firefox can't). You'll type your answers; the interviewer still speaks.";
+    tiers(); recOptions();
   }
   drawPlan();
 }
-function decodeSafe(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
+function fillVoices() {
+  const sel = $("voice"), p = persona(), tts = LANGS[st.lang].tts;
+  const vs = rankVoices(allVoices(), { lang: tts, gender: p.gender });
+  sel.textContent = "";
+  vs.forEach((v) => {
+    const g = genderOf(v), where = v.localService === false ? " · online: sends the interviewer's lines to " + (/google/i.test(v.name) ? "Google" : /microsoft/i.test(v.name) ? "Microsoft" : "a speech service") : "";
+    const o = el("option", null, `${v.name.replace(/^(Microsoft|Google)\s*/, "").replace(/\s*-\s*.*$/, "")}${isNatural(v) ? " (natural)" : ""} · ${v.lang}${g ? " · " + (g === "f" ? "female" : "male") : ""}${where}`);
+    o.value = v.name; sel.appendChild(o);
+  });
+  sel.hidden = !vs.length;
+  if (!st.voicePicked || !vs.some((v) => v.name === st.voice)) st.voice = vs[0] ? vs[0].name : "";
+  sel.value = st.voice;
+  const hintEl = $("voice-hint");
+  if (!vs.length && canSpeak) { hintEl.textContent = st.lang === "hi" ? "This browser has no Hindi voice, so questions will show on screen only. Microsoft Edge has natural Hindi voices." : "This browser has no voice for this language. Questions will show on screen."; hintEl.hidden = false; }
+  else if (wantEdge(allVoices(), tts) && !isEdge()) { hintEl.textContent = "For the most natural Indian voice, open this in Microsoft Edge."; hintEl.hidden = false; }
+  else hintEl.hidden = true;
+  $("voice-test").disabled = !vs.length;
+}
+// on-device speech recognition, where the browser offers it
+async function recOptions() {
+  const box = $("rec-opts"); box.textContent = "";
+  if (!canListen) return;
+  const lang = LANGS[st.lang].rec, s = await localStatus(lang);
+  st.localRec = s === "available";
+  if (s === "available") box.appendChild(el("p", "fine", "Speech is turned into text on this device: private, and works offline."));
+  else if (s === "downloadable" || s === "downloading") {
+    const b = el("button", "textbtn", "Turn speech into text on this device (downloads once)"); b.type = "button";
+    b.addEventListener("click", async () => { b.disabled = true; b.textContent = "Downloading…"; const ok = await installLocal(lang); st.localRec = ok && (await localStatus(lang)) === "available"; b.replaceWith(el("p", "fine", st.localRec ? "On-device speech recognition is on." : "It couldn't be installed; the browser's online service is used instead.")); });
+    box.appendChild(b);
+  }
+}
 async function askMic() {
   const b = $("mic-btn");
   try {
     await openMic();
     st.micOK = true;
-    $("row-mic").classList.add("is-ok");
+    $("row-mic").classList.add("is-ok"); $("row-mic").classList.remove("is-bad");
     b.textContent = "Allowed"; b.disabled = true;
-    $("mic-t").textContent = canListen ? "Say something: the bar should move." : "Allowed, but this browser can't turn speech into text. You'll type your answers.";
+    $("mic-test").hidden = !canListen;
+    $("mic-t").textContent = canListen ? "Allowed. Try the 5-second test to check it hears you." : "Allowed, but this browser can't turn speech into text. You'll type your answers.";
     $("meter").hidden = false;
     if (stopMeter) stopMeter();
-    stopMeter = micLevel((v) => { $("meter").style.setProperty("--lvl", v); pipLevel($("pip-setup"), v); });
+    stopMeter = micLevel((v) => { $("meter").style.setProperty("--lvl", v); faceLevel($("face-setup"), v); });
   } catch (e) {
     st.micOK = false;
     $("row-mic").classList.add("is-bad");
-    $("mic-t").textContent = "The microphone was blocked. Allow it from the address bar and try again, or just type your answers.";
+    $("mic-t").textContent = micHelp(e && e.name === "NotFoundError" ? "audio-capture" : "not-allowed");
   }
+}
+function micHelp(err) {
+  const ua = navigator.userAgent;
+  if (err === "audio-capture") return "No microphone was found. Plug one in or check your system settings, or type your answers.";
+  if (err === "network") return "Speech recognition needs the internet in this browser. Check your connection, turn on on-device recognition if offered, or type your answers.";
+  if (err === "language-not-supported") return "This browser can't recognise this language. Try English or Hinglish, or type your answers.";
+  if (/Edg\//.test(ua)) return "The microphone is blocked. Click the lock icon in the address bar, set Microphone to Allow, and reload. Or type your answers.";
+  if (/Chrome\//.test(ua)) return "The microphone is blocked. Click the icon at the left of the address bar, allow the microphone, and reload. Or type your answers.";
+  if (/Safari\//.test(ua)) return "The microphone is blocked. In Safari, open Settings for This Website and allow the microphone, then reload. Or type your answers.";
+  return "The microphone is blocked. Allow it in your browser's site settings and reload, or type your answers.";
+}
+// a 5-second check: the level, and the words heard
+async function micCheck() {
+  const b = $("mic-test"), heard = $("heard");
+  b.disabled = true; heard.hidden = false; heard.textContent = "Say something like: \"I built a project in React\"…";
+  const levels = [];
+  const stopL = micLevel((v) => { levels.push(v); $("meter").style.setProperty("--lvl", v); });
+  const l = new Listener({ lang: LANGS[st.lang].rec, terms: biasTerms(), local: st.localRec, onText: (t) => (heard.textContent = "Heard: " + t), onError: (e) => (heard.textContent = micHelp(e)) });
+  l.start();
+  await wait(5000);
+  const text = l.stop(); stopL();
+  if (stopMeter) { stopMeter(); stopMeter = micLevel((v) => $("meter").style.setProperty("--lvl", v)); }
+  const sorted = levels.slice().sort((a, c) => a - c), med = sorted[Math.floor(sorted.length / 2)] || 0, floor = sorted[Math.floor(sorted.length * 0.1)] || 0;
+  let verdict = text ? "Heard: " + text + "." : "Nothing was recognised.";
+  if (floor > 0.2) verdict += " It's noisy where you are; a quieter spot or headphones with a mic will help.";
+  else if (med < 0.03) verdict += " Your microphone is very quiet. Move closer or turn the input volume up.";
+  else if (text) verdict += " Sounds good.";
+  heard.textContent = verdict;
+  b.disabled = false; b.textContent = "Test again";
+}
+// words to help recognition: project names, company, skills, the bucket's skills, common tech
+function biasTerms() {
+  const R = st.resume, t = new Set();
+  if (R) { (R.projects || []).forEach((p) => { if (p.name) t.add(p.name); p.stack.forEach((s) => t.add(s)); }); (R.skills || []).slice(0, 25).forEach((s) => t.add(s)); }
+  if (st.bucket) st.bucket.prof.skills.slice(0, 15).forEach((s) => t.add(s.key));
+  const co = $("company").value.trim() || (st.job && st.job.company) || "";
+  if (co) t.add(co);
+  ["React", "Node.js", "Python", "Java", "JavaScript", "TypeScript", "Kubernetes", "Docker", "PostgreSQL", "MySQL", "MongoDB", "Redis", "AWS", "Kafka", "FastAPI", "Django", "Next.js", "GraphQL", "API", "SQL", "Go"].forEach((x) => t.add(x));
+  return [...t].filter((x) => x && x.length <= 40);
 }
 // "Hold to start": a press of about 0.7 s, or Enter/Space for keyboards
 function holdButton(btn, go) {
-  let t = 0, raf = 0, start = 0;
+  let raf = 0, start = 0;
   const ms = still() ? 1 : 700;
-  const cancel = () => { cancelAnimationFrame(raf); clearTimeout(t); btn.style.setProperty("--p", 0); btn.classList.remove("is-holding"); };
+  const cancel = () => { cancelAnimationFrame(raf); btn.style.setProperty("--p", 0); btn.classList.remove("is-holding"); };
   btn.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     btn.setPointerCapture(e.pointerId);
@@ -213,7 +443,7 @@ function holdButton(btn, go) {
   });
   ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => btn.addEventListener(ev, () => { if (btn.classList.contains("is-holding")) cancel(); }));
   btn.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!e.repeat) go(); } });
-  btn.addEventListener("click", (e) => { if (e.detail === 0) go(); }); // assistive tech "click"
+  btn.addEventListener("click", (e) => { if (e.detail === 0) go(); });
 }
 async function readJobLink() {
   const v = $("job-link").value.trim();
@@ -228,12 +458,13 @@ async function readJobLink() {
     else if ((m = v.match(/jobs\.ashbyhq\.com\/([\w.%-]+)\/([\w-]{20,})/))) key = `ashby/${decodeSafe(m[1])}/${m[2]}`;
     else if (/^(greenhouse|lever|ashby)\//.test(v)) key = v;
   }
-  if (!key) { $("job-t").textContent = "That link isn't one Pip can read. Paste the description below instead."; return; }
+  if (!key) { $("job-t").textContent = "That link isn't one that can be read here. Paste the description below instead."; return; }
   $("job-t").textContent = "Reading the job…";
   try {
     st.job = await fetchJob(key);
     sessionStorage.setItem("fbi_job", key);
     if (!$("role").value || roleOf($("role").value) === "general") $("role").value = st.job.title;
+    if (!$("company").value && st.job.company) $("company").value = st.job.company;
     jobNote(); drawPlan();
   } catch (e) { $("job-t").textContent = "Couldn't read that job: " + e.message + ". Paste the description instead."; }
 }
@@ -243,30 +474,50 @@ function jobNote() {
   const sk = jobSkills(j.text);
   $("job-t").textContent = (j.title ? `${j.title}${j.company ? " at " + j.company : ""}. ` : "Job description added. ") + (sk.length ? `It asks for ${sk.slice(0, 6).join(", ")}.` : "");
 }
+// the bucket in use: a Fledgeboard bucket, or the one job as a bucket of one
+function activeBucket() {
+  if (st.bucket) return st.bucket;
+  if (st.job && st.job.text) return { name: st.job.title || "this job", jobs: [st.job], total: 1, prof: profile([st.job]), single: true };
+  return null;
+}
+// one job standing for the bucket, for the round and level
+function bucketJob(bk) { return { title: bk.prof.familyName || (bk.jobs[0] && bk.jobs[0].title) || "", company: bk.prof.companies.length === 1 ? bk.prof.companies[0] : "", text: bk.jobs.map((j) => j.title + "\n" + j.text).join("\n\n").slice(0, 30000) }; }
 function drawPlan() {
   const role = roleOf($("role").value || (st.job && st.job.title) || "");
-  const n = st.minutes <= 15 ? 5 : st.minutes <= 30 ? 8 : 11;
+  const co = $("company").value.trim() || (st.job && st.job.company) || "";
+  const bk = activeBucket();
+  const rnd = st.round === "auto" ? roundFor({ job: bk ? bucketJob(bk) : st.job, company: co, role, persona: persona() }) : st.round;
   const ol = $("plan"); ol.textContent = "";
-  [`About ${n} questions over ${st.minutes} minutes, ${st.resume ? "drawn from your resume" : "for " + (ROLES[role] || "any role").toLowerCase()}${st.job ? " and the job" : ""}.`,
-    canListen ? "Speak naturally. Your words appear on screen as you answer." : "Type your answers; Pip reads the questions out loud.",
-    st.style === "tough" ? "Tough: expect pushback and up to two follow-ups." : st.style === "friendly" ? "Friendly: gentle, few follow-ups." : "Realistic: a follow-up when an answer is vague.",
-    "Then a report: pace, filler words, structure, and what to fix."].forEach((t) => ol.appendChild(el("li", null, t)));
+  const p = persona(), np = st.resume && st.resume.projects ? st.resume.projects.length : 0;
+  const first = st.bucket ? `Questions from what the ${st.bucket.jobs.length} jobs in “${st.bucket.name}” keep asking for${st.resume ? ", matched against your resume" : ""}, in the style these roles usually ask.`
+    : st.job && st.resume ? "Questions from this job's posting and your resume, in the style this kind of company usually asks."
+    : `${ROUNDS[rnd]} style, about ${st.minutes} minutes${np ? `, starting from your ${np} project${np > 1 ? "s" : ""}` : st.resume ? ", from your resume" : ""}${co && !st.job ? ", for " + co : ""}.`;
+  [first, `${p.name} cross-questions each answer until it's clear, gives a hint if you're stuck, then moves on, like a real interviewer.`,
+    `In ${LANGS[st.lang].label}. ${canListen ? (st.pace === "auto" ? "Speak naturally; the interviewer replies when you finish." : "Speak at your own pace; press Done when you've finished.") : "Type your answers; the questions are read out."}`,
+    "Then a report: each question's thread, where you were strong, and what to fix."].forEach((t) => ol.appendChild(el("li", null, t)));
+  // what this interview will cover
+  const cov = $("cover");
+  cov.hidden = !bk;
+  if (bk) {
+    $("cover-name").textContent = bk.single ? bk.name : `“${bk.name}”, ${bk.jobs.length} job${bk.jobs.length > 1 ? "s" : ""}`;
+    const ul = $("cover-list"); ul.textContent = "";
+    summary(bk.prof, match(bk.prof, st.resume), st.lang, !!st.resume).forEach((t) => ul.appendChild(el("li", null, t)));
+    if (!ul.childNodes.length) ul.appendChild(el("li", "muted", "These postings don't name specific skills, so the questions follow the role."));
+  }
 }
-// which interviewer: honest about what is running
+// which interviewer runs: honest about it
 async function tiers() {
   const now = $("tier-now"), opts = $("tier-opts");
-  const paint = () => {
-    now.textContent = "";
-    now.append(el("span", "tier__dot t" + st.brain.tier), " Interviewer: ", el("b", null, st.brain.name));
-  };
+  const paint = () => { now.textContent = ""; now.append(el("span", "tier__dot t" + st.brain.tier), " Brain: ", el("b", null, st.brain.name)); };
   paint();
   const [b, g, cached] = await Promise.all([builtIn(), gpu(), modelCached()]);
   opts.textContent = "";
+  const cfg = () => ({ style: st.style, lang: st.lang, persona: persona() });
   if (b === "available") {
-    const x = el("button", "textbtn", "Use Chrome's built-in AI for smarter follow-ups"); x.type = "button";
+    const x = el("button", "textbtn", "Use Chrome's built-in AI for smarter cross-questions"); x.type = "button";
     x.addEventListener("click", async () => {
       x.disabled = true; x.textContent = "Starting…";
-      try { await st.brain.useBuiltIn(st.style); paint(); x.remove(); toast("Chrome's on-device AI is on. It runs on your computer."); }
+      try { await st.brain.useBuiltIn(cfg()); paint(); x.remove(); toast("Chrome's on-device AI is on. It runs on your computer."); }
       catch (e) { x.textContent = "Chrome's AI couldn't start"; }
     });
     opts.appendChild(x);
@@ -278,51 +529,74 @@ async function tiers() {
     x.addEventListener("click", async () => {
       x.disabled = true; bar.hidden = false; note.textContent = "Preparing…";
       try {
-        await st.brain.useWebLLM(st.style, (p) => { fill.style.width = Math.round((p.progress || 0) * 100) + "%"; note.textContent = (p.text || "").replace(/\[.*?\]\s*/, "").slice(0, 120); });
+        await st.brain.useWebLLM(cfg(), (p) => { fill.style.width = Math.round((p.progress || 0) * 100) + "%"; note.textContent = (p.text || "").replace(/\[.*?\]\s*/, "").slice(0, 120); });
         paint(); x.remove(); bar.remove(); note.textContent = "Ready. It runs on your device; nothing is sent anywhere.";
       } catch (e) { x.disabled = false; bar.hidden = true; note.textContent = "It couldn't start: " + (e.message || e) + ". The interview works without it."; }
     });
     opts.append(x, bar, note);
   }
-  if (!opts.childNodes.length) opts.appendChild(el("p", "fine", "Pip uses rules here: questions from your resume and role, follow-ups when an answer is vague. Chrome or Edge on a computer can add an on-device AI."));
+  if (!opts.childNodes.length) opts.appendChild(el("p", "fine", "Rules decide the cross-questions here: from your projects, the job and what you say. Chrome or Edge on a computer can add an on-device AI."));
 }
 
 // ---------- the interview ----------
-let talking = false, S = null, P = null, qi = 0, cur = null, used = 0, asked = new Set(), listener = null, stopLevel = null, typed = false;
-let clock = 0, startedAt = 0, silenceT = 0, phase = "idle", selfStream = null, turnId = 0, starting = false, answeredTurn = -1, timeUpShown = false;
-const kept = {}, writing = new Set(); // sessions storage couldn't hold; reports being written
+let talking = false, S = null, P = null, qi = 0, cur = null, thread = null, asked = new Set(), listener = null, stopLevel = null, typed = false;
+let clock = 0, startedAt = 0, phase = "idle", selfStream = null, turnId = 0, starting = false, answeredTurn = -1, timeUpShown = false;
+let listenAt = 0, thinkUntil = 0, checkedIn = false, stopAsked = false, responded = 0, watchdogT = 0, threadAt = 0;
+let pendingCarry = null, endT = 0, voiceAt = 0, noiseFloor = 0.05, revived = [], bargeL = null, lastIntent = "";
+const kept = {}, writing = new Set();
+const face = () => $("face-talk");
+const CUE = 1100; // the "Got it…" ring before an automatic end
 
 async function startInterview() {
   if (talking || starting) return;
   starting = true;
   try { await begin(); } finally { starting = false; }
 }
+const slimMatch = (m) => m.map((x) => ({ key: x.key, count: x.count, status: x.status, where: x.where, near: x.near, mustHave: x.mustHave }));
 async function begin() {
-  const roleText = $("role").value.trim() || (st.job && st.job.title) || "";
+  const roleText = $("role").value.trim() || (st.job && st.job.title) || (st.bucket && st.bucket.prof.familyName) || "";
   const role = roleOf(roleText);
-  P = plan({ resume: st.resume, role, job: st.job, minutes: st.minutes, style: st.style });
+  const company = $("company").value.trim() || (st.job && st.job.company) || "";
+  const p = persona();
+  let bucket = null, bkInfo = null;
+  if (st.bucket) {
+    const m = match(st.bucket.prof, st.resume);
+    bucket = { questions: bucketQs(st.bucket.prof, m, st.resume, st.lang) };
+    bkInfo = { name: st.bucket.name, n: st.bucket.prof.n, match: slimMatch(m) };
+  } else if (st.job && st.job.text) {
+    const bk = activeBucket();
+    bkInfo = { name: bk.name, n: 1, single: true, match: slimMatch(match(bk.prof, st.resume)) };
+  }
+  P = plan({ resume: st.resume, role, job: st.bucket ? bucketJob(st.bucket) : st.job, company, minutes: st.minutes, style: st.style, lang: st.lang, persona: p, round: st.round, bucket });
   S = {
-    id: "s" + Date.now().toString(36), started: Date.now(), minutes: st.minutes, style: st.style,
+    id: "s" + Date.now().toString(36), started: Date.now(), minutes: st.minutes, style: st.style, lang: st.lang, langName: LANGS[st.lang].label,
+    persona: p.id, personaName: p.name, round: P.round, roundName: ROUNDS[P.round], company, pace: st.pace,
     roleName: roleText || ROLES[role], job: st.job ? { title: st.job.title, company: st.job.company, text: st.job.text.slice(0, 6000), key: st.job.key } : null,
-    resumeName: st.resume ? st.resume.file : "", tierName: st.brain.name, turns: [], ended: 0
+    bucket: bkInfo, resumeName: st.resume ? st.resume.file : "", tierName: st.brain.name, turns: [], threads: [], ended: 0
   };
+  await st.brain.configure({ style: st.style, lang: st.lang, persona: p });
+  st.brain.forget();
   if (stopMeter) { stopMeter(); stopMeter = null; }
   typed = !canListen || !st.micOK;
   if (canListen && !st.micOK) { try { await openMic(); st.micOK = true; typed = false; } catch (e) { typed = true; } }
-  talking = true; qi = 0; asked = new Set(); turnId = 0; answeredTurn = -1; timeUpShown = false;
+  talking = true; qi = 0; asked = new Set(); turnId++; answeredTurn = -1; timeUpShown = false; stopAsked = false; revived = []; thinkUntil = 0;
   location.hash = "#/talk";
-  $("v-talk").hidden = false; ["home", "check", "setup", "report", "history"].forEach((v) => ($("v-" + v).hidden = true));
+  for (const v of VIEWS) $("v-" + v).hidden = v !== "talk";
+  mountFace(face(), p.id);
+  $("t-name").textContent = p.name; $("t-role").textContent = p.role[st.lang] || p.role.en;
   $("t-tier").textContent = st.brain.name;
+  setPace(st.pace);
   setMode(typed);
   if (st.cam) {
     try { selfStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" } }); $("selfie").srcObject = selfStream; $("selfie").hidden = false; $("selfie").play().catch(() => {}); } catch (e) {}
   }
-  if (st.micOK) stopLevel = micLevel((v) => { if (phase === "listening") pipLevel($("pip-talk"), v); });
+  if (st.micOK) stopLevel = micLevel(onLevel);
   startedAt = performance.now();
-  clearInterval(clock);
-  clock = setInterval(tickClock, 500); tickClock();
+  clearInterval(clock); clock = setInterval(tickClock, 500); tickClock();
+  clearInterval(endT); endT = setInterval(endTick, 150);
   window.addEventListener("beforeunload", unloadGuard);
-  ask(P.questions[0]);
+  if (!rankVoices(allVoices(), { lang: LANGS[S.lang].tts }).length && canSpeak) toast(S.lang === "hi" ? "No Hindi voice in this browser: read the questions on screen. Edge has natural Hindi voices." : "No voice for this language here: read the questions on screen.", 6000);
+  askMain(0, p.intro[S.lang] || p.intro.en);
 }
 function unloadGuard(e) { if (talking) { e.preventDefault(); e.returnValue = ""; } }
 function left() { return S.minutes * 60 - (performance.now() - startedAt) / 1000; }
@@ -332,149 +606,446 @@ function tickClock() {
   $("t-time").classList.toggle("is-low", l < 120);
   if (l <= 0 && talking && !timeUpShown) {
     timeUpShown = true;
-    toast("Time's up. Finish this answer and the interview ends.");
+    toast("Time's up. Finish this answer and we'll wrap up.");
     if (phase === "listening") $("t-state").textContent = "Time's up: finish this answer.";
   }
 }
+// the mic level: the face reacts; a voice-like level (well above the room's
+// noise) counts as still talking, but only while words keep being recognised
+function onLevel(v) {
+  noiseFloor = v < noiseFloor ? v : noiseFloor + (v - noiseFloor) * 0.002;
+  if (v > Math.max(0.1, noiseFloor * 2.5 + 0.04)) voiceAt = performance.now();
+  if (phase === "listening") faceLevel(face(), v);
+}
 function setMode(type) {
   typed = type;
+  if (type) stopBarge();
   $("typebox").hidden = !type;
   $("t-said").hidden = type;
-  $("t-mode").textContent = type ? (canListen && st.micOK ? "Speak instead" : "") : "Type instead";
+  $("t-mode").textContent = type ? "Speak instead" : "Type instead";
   $("t-mode").hidden = type && !(canListen && st.micOK);
-  if (type) { stopListening(); if (phase === "listening") setTimeout(() => $("t-type").focus(), 50); }
+  hideCue();
+  if (type) { stopListening(); if (phase === "listening") { setState("idle", listenLabel()); setTimeout(() => $("t-type").focus(), 50); } }
   else if (phase === "listening") listen();
 }
-async function ask(q, isFollow) {
-  cur = q; if (!isFollow) used = 0;
+function setState(s, label) { faceState(face(), s); $("t-state").textContent = label; if (s !== "listening") faceLevel(face(), 0); }
+const persp = (s) => forPersona(s, S.lang, persona());
+function listenLabel() {
+  if (timeUpShown) return "Time's up: finish this answer.";
+  if (typed) return "Your turn: type your answer, then press Done.";
+  return st.pace === "auto" ? "Listening. Pause to think anytime." : "Listening. Press Done when you've finished.";
+}
+const allowed = () => { const a = allowedNames({ resume: st.resume, job: S.job, company: S.company, said: S.turns.filter((t) => t.who === "you").map((t) => t.text) }); if (st.bucket) a.names.push(...st.bucket.jobs.flatMap((j) => [j.title, j.company])); return a; };
+
+// says something and then listens; every interviewer line goes through here.
+// While it speaks, words that aren't its own line stop it (barge-in).
+async function speakThen(text, { show, kind = "follow", ackText = "", count } = {}) {
   const my = ++turnId;
+  responded = my; clearTimeout(watchdogT);
   phase = "speaking";
-  stopListening();
-  clearTimeout(silenceT);
-  $("t-count").textContent = q.kind === "close" ? "Last question" : isFollow ? `Question ${qi + 1} · follow-up` : `Question ${qi + 1} of ${P.questions.length}`;
-  $("t-q").textContent = q.q;
-  $("t-said").textContent = ""; $("t-said").appendChild(el("span", "said__ph", typed ? "" : "Your answer appears here as you speak."));
+  stopListening(); hideCue();
+  if (count) $("t-count").textContent = count;
+  const full = (ackText ? ackText + " " : "") + text;
+  const bad = unknownNames(full, allowed());
+  if (bad.length) { badNames.push({ text: full, bad }); console.warn("[interview] a line names something not in the resume or conversation", bad); }
+  $("t-ack").textContent = ackText;
+  $("t-q").textContent = show || text;
+  $("t-said").textContent = ""; $("t-said").appendChild(el("span", "said__ph", "Your answer appears here as you speak."));
   $("t-type").value = "";
-  $("t-done").disabled = true;
-  setState("talking", "Pip is asking…");
-  S.turns.push({ who: "pip", text: q.q, kind: q.kind });
-  if (canSpeak) await speak(q.q, { voiceName: st.voice });
+  $("t-done").disabled = true; $("t-done").classList.remove("is-prominent");
+  setState("talking", "Speaking…");
+  S.turns.push({ who: "them", text: show || text, ack: ackText, kind });
+  st.brain.remember(persona().name, full);
+  watchBarge(full, my);
+  if (canSpeak) await speak(full, { voiceName: st.voice, lang: S.lang, onWord: () => faceWord(face()) });
   if (my !== turnId || !talking) return;
+  stopBarge();
   phase = "listening";
   $("t-done").disabled = false;
-  if (typed) { setState("idle", "Your turn: type your answer."); $("t-type").focus(); }
+  if (typed) { setState("idle", listenLabel()); $("t-type").focus(); }
   else listen();
 }
-function listen(carry) {
+// barge-in: a second recogniser runs while the interviewer talks; two or more
+// words that aren't in its own line mean the person has started speaking
+function watchBarge(spoken, my) {
+  stopBarge();
+  if (typed || !canListen || !st.micOK) return;
+  const own = new Set(norm(spoken).split(" "));
+  bargeL = new Listener({
+    lang: LANGS[S.lang].rec, terms: biasTerms(), local: st.localRec, onError: () => {},
+    onText: (t) => {
+      const fresh = norm(t).split(" ").filter((w) => w && !own.has(w));
+      if (fresh.length >= 2 && my === turnId && phase === "speaking") interrupt(t);
+    }
+  });
+  bargeL.start();
+}
+function stopBarge() { if (bargeL) { const b = bargeL; bargeL = null; b.stop(); } }
+function interrupt(carryText) {
+  if (phase !== "speaking" || !talking) return;
+  turnId++; cancelSpeech(); stopBarge();
+  phase = "listening"; $("t-done").disabled = false;
+  if (typed) { setState("idle", listenLabel()); return; }
+  // words said before a repeat or an aside are kept, with whatever cut in
+  const prev = pendingCarry && pendingCarry.text ? pendingCarry : null;
+  const text = [prev && prev.text, carryText].filter(Boolean).join(" ");
+  listen(text ? { text, ms: prev ? prev.ms : 0 } : null);
+}
+function countLabel(q) {
+  if (q.kind === "smalltalk") return "Warm-up";
+  if (q.kind === "close") return "Your questions";
+  return `Question ${qi} of ${P.questions.length - 2}`;
+}
+function askMain(i, pre = "") {
+  qi = i;
+  const q = P.questions[i];
+  cur = q; thread = newThread(q, performance.now()); threadAt = performance.now();
+  if (q.kind !== "smalltalk" && q.kind !== "close") S.threads.push(thread);
+  asked.add(norm(q.q));
+  return speakThen(q.q, { kind: q.kind, ackText: pre, count: countLabel(q) });
+}
+function listen(carry, afterAside = false) {
   if (!talking || phase !== "listening") return;
   stopListening();
+  pendingCarry = null;
+  // after an aside (like the check-in) the silence clock restarts, but the check-in isn't said again
+  listenAt = performance.now(); if (!afterAside) checkedIn = false;
   listener = new Listener({
-    lang: (navigator.language || "en-IN").startsWith("en") ? navigator.language : "en-IN",
-    onText: (text, interim) => {
-      const box = $("t-said"); box.textContent = text;
-      box.scrollTop = box.scrollHeight;
-      armSilence(text);
-    },
-    onError: (err) => {
-      toast(err === "not-allowed" || err === "service-not-allowed" ? "Speech recognition was blocked, so you'll type instead." : "Speech recognition stopped working, so you'll type instead.");
-      setMode(true);
-    },
-    onState: () => {}
+    lang: LANGS[S.lang].rec, terms: biasTerms(), local: st.localRec,
+    onText: (text) => { if (phase !== "listening" && phase !== "thinking") return; const box = $("t-said"); box.textContent = text; box.scrollTop = box.scrollHeight; },
+    onError: (err) => { toast(micHelp(err), 6000); setMode(true); }
   });
-  if (carry) { listener.final = carry.text; listener.prior = carry.ms; $("t-said").textContent = carry.text; }
+  if (carry && carry.text) { listener.committed = carry.text; listener.prior = carry.ms; listener.heard = performance.now(); $("t-said").textContent = carry.text; }
   if (!listener.start()) { setMode(true); return; }
-  setState("listening", timeUpShown ? "Time's up: finish this answer." : "Pip is listening. Take your time.");
+  setState("listening", listenLabel());
 }
-function armSilence(text) {
-  clearTimeout(silenceT);
-  if (!st.auto || typed) return;
-  if (text.split(/\s+/).length < 8) return;
-  silenceT = setTimeout(() => { if (phase === "listening" && !typed) finishAnswer(); }, 5000);
-}
-function stopListening() { clearTimeout(silenceT); if (listener) { listener.stop(); listener = null; } }
-function setState(s, label) { pipState($("pip-talk"), s); $("t-state").textContent = label; if (s !== "listening") pipLevel($("pip-talk"), 0); }
 
-async function finishAnswer(skip) {
+// ---------- when an answer has ended ----------
+function hideCue() { const c = $("endcue"); if (!c.hidden) c.hidden = true; }
+function showCue(remaining) {
+  const c = $("endcue");
+  if (c.hidden) { c.style.setProperty("--cue", Math.max(200, Math.round(remaining)) + "ms"); c.hidden = false; c.classList.remove("run"); void c.offsetWidth; c.classList.add("run"); }
+}
+function endTick() {
+  if (!talking) return;
+  const now = performance.now();
+  if (phase !== "listening" || typed) { hideCue(); return; }
+  // a recogniser that died quietly (mobile): restart it, or make Done obvious
+  if (!listener || !listener.on) {
+    revived = revived.filter((t) => now - t < 30000);
+    if (revived.length < 3) { revived.push(now); listen(listener ? { text: listener.text(), ms: listener.spokeMs() } : null); }
+    else { $("t-done").classList.add("is-prominent"); $("t-state").textContent = "Tap Done when you've finished."; }
+    return;
+  }
+  const text = listener.text(), heard = listener.heard || listenAt;
+  // a voice-like level after the last words counts as talking, unless it goes on 4 s with no words (noise)
+  const quietSince = Math.max(heard, voiceAt > heard && voiceAt - heard < 4000 ? voiceAt : 0);
+  const quiet = now - quietSince;
+  // 20 seconds with nothing said: a check-in (spoken in natural mode, shown in own-pace mode)
+  if (!text && !checkedIn && now - listenAt > 20000 && now > thinkUntil) {
+    checkedIn = true;
+    if (st.pace === "auto") { sayAside(line("checkIn", S.lang)); return; }
+    $("t-ack").textContent = line("checkIn", S.lang);
+  }
+  if (st.pace !== "auto") { hideCue(); return; }
+  // thinking time only holds back the check-in; once they speak, the usual rule applies
+  if (!text || now - listenAt < 3000 || (listener.interim && now - heard < 1200)) { hideCue(); return; }
+  const it = intentOf(text);
+  if (it === "filler") { hideCue(); return; }
+  let need = silenceNeeded(text);
+  if (["clarify", "repeat", "skip", "stop", "pause", "dont_know"].includes(it)) need = Math.min(need, 1800 + CUE);
+  if (quiet >= need) { hideCue(); finishAnswer(false, true); return; }
+  if (quiet >= need - CUE) { showCue(need - quiet); $("t-state").textContent = "Got it…"; }
+  else { hideCue(); if ($("t-state").textContent === "Got it…") $("t-state").textContent = listenLabel(); }
+}
+// a short line while still listening (the mic pauses so it doesn't hear itself)
+async function sayAside(text) {
+  const carry = listener ? { text: listener.text(), ms: listener.spokeMs() } : null;
+  stopListening(); pendingCarry = carry;
+  const my = ++turnId; responded = my; phase = "speaking"; setState("talking", "Speaking…");
+  $("t-ack").textContent = text;
+  S.turns.push({ who: "them", text, kind: "aside", meta: true });
+  watchBarge(text, my);
+  if (canSpeak) await speak(text, { voiceName: st.voice, lang: S.lang, onWord: () => faceWord(face()) });
+  if (my !== turnId || !talking) return;
+  stopBarge();
+  phase = "listening"; $("t-done").disabled = false;
+  if (!typed) listen(carry && carry.text ? carry : null, true); else setState("idle", listenLabel());
+}
+function stopListening() { hideCue(); if (listener) { const l = listener; listener = null; l.stop(); } }
+
+// the person's turn has ended: decide what it was and reply, always
+async function finishAnswer(skip, auto) {
   if (phase !== "listening" || answeredTurn === turnId) return;
   answeredTurn = turnId;
   phase = "thinking";
-  clearTimeout(silenceT);
+  hideCue();
   const my = turnId;
   let text = "", spokeMs = 0;
   if (typed) text = $("t-type").value.trim();
-  else if (listener) { spokeMs = listener.spokeMs(); text = listener.stop(); listener = null; }
-  if (skip) text = "";
-  S.turns.push({ who: "you", text, q: cur.q, kind: cur.kind, spokeMs: typed ? 0 : spokeMs, typed, skipped: !!skip });
-  $("t-done").disabled = true;
-  setState("thinking", "Pip is thinking…");
-  // the time is up: straight to the end, or to the closing question
-  const over = left() <= 0, nearly = left() < 90;
-  let next = null;
-  if (!skip && text && !nearly && cur.kind !== "close") next = await st.brain.followUp(text, cur, asked, S.style, used);
-  if (my !== turnId || !talking) return;
-  if (next) { used++; return ask({ q: next, kind: cur.kind }, true); }
-  if (cur.kind === "close" || over) return endInterview();
-  qi++;
-  if (nearly && qi < P.questions.length - 1) qi = P.questions.length - 1; // jump to the closing question
-  if (qi >= P.questions.length) return endInterview();
-  await new Promise((r) => setTimeout(r, still() ? 0 : 350));
-  if (my !== turnId || !talking) return;
-  ask(P.questions[qi]);
+  else if (listener) { spokeMs = listener.spokeMs(); text = listener.text(); }
+  $("t-done").disabled = true; $("t-done").classList.remove("is-prominent");
+  if (skip) { stopListening(); return handle({ intent: "skip", text: "", spokeMs, my }); }
+  setState("thinking", auto ? "Got it…" : "Thinking…");
+  // after an automatic end the mic stays open a moment: more words merge into the same answer
+  if (auto && listener) {
+    const base = wordCount(text);
+    await wait(450);
+    if (my !== turnId || !talking) return;
+    if (listener && wordCount(listener.text()) > base) return resumeSame();
+  }
+  if (!typed && listener) { spokeMs = listener.spokeMs(); text = listener.text(); stopListening(); }
+  // optional: check the words before they count
+  if (st.review && text && !typed) { text = await reviewText(text); if (my !== turnId || !talking) return; }
+  setState("thinking", "Thinking…");
+  // the watchdog: a reply within 1.5 s (or the AI's limit), whatever happens
+  watchdogT = setTimeout(() => {
+    if (talking && responded === my && phase === "thinking") {
+      console.warn("[interview] watchdog: no reply after a turn", { intent: lastIntent, text: text.slice(0, 80) });
+      speakThen(persp(rephrase(thread.q, S.lang)), { ackText: persp(line("watchdog", S.lang)) });
+    }
+  }, st.brain.tier > 1 ? 17000 : 1500);
+  try { await handle({ intent: intentOf(text), text, spokeMs, my }); }
+  catch (e) { console.error("[interview] turn failed", e); if (talking && responded === my) speakThen(persp(rephrase(thread.q, S.lang)), { ackText: persp(line("watchdog", S.lang)) }); }
 }
-$("t-done").addEventListener("click", () => finishAnswer());
+function resumeSame() {
+  answeredTurn = -1; phase = "listening"; $("t-done").disabled = false;
+  setState("listening", listenLabel());
+}
+function reviewText(text) {
+  return new Promise((res) => {
+    $("reviewbox").hidden = false; $("t-fix").value = text; $("t-fix").focus();
+    $("t-fix-go").onclick = () => { $("reviewbox").hidden = true; res($("t-fix").value.trim()); };
+  });
+}
+const YES = /^(yes|yeah|yep|ya|haan|han|ha|ji|ji haan|sure|ok|okay|end|end it|finish|हाँ|हां|जी|जी हाँ|ठीक है)\b/i;
+async function handle({ intent, text, spokeMs, my }) {
+  const lang = S.lang, p = persona();
+  if (intent !== "think") thinkUntil = 0;
+  const record = (meta, extra = {}) => S.turns.push({ who: "you", text, q: cur.q, kind: cur.kind, spokeMs: typed ? 0 : spokeMs, typed, meta, intent, ...extra });
+  // "end the interview?" waiting for yes or no
+  if (stopAsked) {
+    stopAsked = false; record(true);
+    if (YES.test(text.trim())) return endInterview();
+    return speakThen(cur.q, { ackText: line("keepGoing", lang) });
+  }
+  // the AI tiers may read it better; their JSON is checked, else rules stand
+  let ai = null;
+  if (st.brain.tier > 1 && text && intent === "answer" && cur.kind !== "smalltalk" && cur.kind !== "close") {
+    ai = await st.brain.turn(thread, text, { lang, asked, allowed: (() => { const a = allowed(); a.said.push(text); return a; })() });
+    if (my !== turnId || !talking) return;
+    if (ai && ai.intent !== "answer" && ai.intent !== "empty") intent = ai.intent;
+  }
+  lastIntent = intent;
+  const q = cur, main = thread.q;
+  switch (intent) {
+    case "empty": case "filler":
+      record(true);
+      return speakThen(q.q, { ackText: line("fillerNudge", lang), kind: "aside" });
+    case "repeat": record(true); return speakThen(q.q, { kind: "repeat" });
+    case "clarify": {
+      // a simpler version with an example; asked again, an easier angle instead of the same words
+      record(true);
+      let t = persp(rephrase(main, lang));
+      if (asked.has(norm(t))) t = persp(line("hint", lang, { x: hint(main, lang) }, p));
+      asked.add(norm(t));
+      return speakThen(t, { kind: "rephrase" });
+    }
+    case "clarify_q": record(true); return speakThen(q.q, { ackText: line("clarifyQ", lang) });
+    case "think": record(true); thinkUntil = performance.now() + 45000; return sayAside(line("think", lang));
+    case "skip": record(true); thread.outcome = thread.outcome || "skipped"; return moveOn(say("ackSkip", lang));
+    case "stop": record(true); stopAsked = true; return speakThen(line("stopAsk", lang), { kind: "aside" });
+    case "pause": record(true); return pauseNow();
+    case "question_to_interviewer":
+      record(true);
+      if (q.kind === "close") return closeWith(text, true);
+      return speakThen(q.q, { ackText: persp(answerAsk(text, lang)) });
+    case "rude": record(true); return speakThen(q.q, { ackText: line("rude", lang) });
+    case "off_topic": record(true); return speakThen(q.q, { ackText: line("offtopic", lang) });
+    case "other_lang": record(true); return speakThen(q.q, { ackText: persp(line("otherLang", lang)) });
+    case "dont_know":
+      record(true, { dontKnow: true });
+      if (q.kind === "smalltalk") return moveOn(say("smalltalkGood", lang) + " " + contextLine());
+      if (q.kind === "close") return closeWith(text, false);
+      thread.turns.push({ q: q.q, a: text, type: q.type || "main", dontKnow: true });
+      thread.dontKnow++;
+      if (!thread.hinted) { thread.hinted = true; const h = freshHint(main, lang); if (h) return speakThen(h, { kind: "hint" }); }
+      thread.outcome = "help";
+      return moveOn(line("moveOn", lang));
+  }
+  // an answer
+  if (q.kind === "close") { record(false); return closeWith(text, hasQuestion(text)); }
+  if (q.kind === "smalltalk") { record(true); return moveOn((badDay(text) ? say("smalltalkBad", lang) : say("smalltalkGood", lang)) + " " + contextLine()); }
+  // they switched language: follow them when it's one of the three
+  const d = langOf(text);
+  let pre = "";
+  if (d !== S.lang && ["en", "hinglish", "hi"].includes(d) && wordCount(text) >= 6 && (d === "hi" || S.lang === "hi" || hinglishStrong(text))) {
+    S.lang = d; await st.brain.configure({ style: S.style, lang: d, persona: p }); pre = line("switched", d);
+  }
+  // the same answer as before, word for word: say so once, then move on
+  const said = norm(text);
+  if (wordCount(text) >= 6 && S.turns.some((t) => t.who === "you" && !t.meta && norm(t.text) === said)) {
+    record(true, { same: true });
+    thread.turns.push({ q: q.q, a: text, type: q.type || "main", dontKnow: true });
+    if (!thread.sameNoted) { thread.sameNoted = true; return speakThen(cur.q, { ackText: line("sameAnswer", lang, {}, p), kind: "repeat" }); }
+    thread.outcome = thread.outcome || "help";
+    return moveOn(line("moveOn", lang));
+  }
+  record(false);
+  thread.turns.push({ q: q.q, a: text, type: q.type || "main" });
+  st.brain.remember("Candidate", text);
+  const others = (st.resume && st.resume.projects ? st.resume.projects : []).map((x) => x.name).filter((n) => n && n !== main.about);
+  let dec = next(thread, text, { lang: S.lang, style: S.style, persona: p, resume: st.resume, asked, timeLeft: left(), threadSecs: (performance.now() - threadAt) / 1000, otherProjects: others });
+  if (ai && ai.intent === "answer") {
+    const canDig = dec.action === "probe" || (dec.action === "move_on" && dec.why === "satisfied" && thread.depth < 6);
+    if (ai.verdict === "probe" && ai.followup && canDig) dec = { action: "probe", type: "ai:" + thread.depth, text: ai.followup };
+    else if (ai.verdict === "move_on" && dec.action !== "move_on" && thread.depth >= 1) dec = { action: "move_on", why: "satisfied" };
+    else if (ai.verdict === "hint" && !thread.hinted) dec = { action: "hint" };
+  }
+  maybeNewThread(text);
+  if (dec.action === "probe") {
+    thread.types.add(dec.type); thread.depth++;
+    asked.add(norm(dec.text));
+    cur = { q: persp(dec.text), kind: main.kind, about: main.about, keys: main.keys, type: dec.type, project: main.project, req: main.req };
+    const lead = [pre, Math.random() < 0.45 ? thinking(S.lang) : ""].filter(Boolean).join(" ");
+    return speakThen(cur.q, { ackText: lead, kind: "follow", count: `Question ${qi} of ${P.questions.length - 2} · follow-up` });
+  }
+  if (dec.action === "hint") {
+    thread.hinted = true;
+    const h = freshHint(main, S.lang);
+    if (h) return speakThen(h, { kind: "hint", ackText: pre });
+    thread.outcome = "stuck";
+    return moveOn([pre, line("moveOn", S.lang)].filter(Boolean).join(" "));
+  }
+  thread.outcome = thread.outcome || dec.why || "answered";
+  return moveOn([pre, ack(text, S.lang)].filter(Boolean).join(" "));
+}
+// a hint never said before in this interview: the kind's hint, else a simpler rephrase, else none
+function freshHint(main, lang) {
+  for (const h of [persp(line("hint", lang, { x: hint(main, lang) }, persona())), persp(rephrase(main, lang))]) {
+    const core = norm(h).split(" ").slice(-10).join(" ");
+    if (![...asked].some((a) => a.endsWith(core))) { asked.add(norm(h)); return h; }
+  }
+  return "";
+}
+const hinglishStrong = (t) => (t.match(/\b(hai|hain|tha|thi|kiya|kiye|maine|mujhe|mera|meri|humne|nahi|kyunki|isliye|toh|bahut|wala|wali|liye|mein)\b/gi) || []).length >= 4;
+function contextLine() {
+  const p = persona(), lang = S.lang;
+  const key = p.gender === "m" && lang !== "en" ? "contextM" : "context";
+  return say(key, lang, { role: S.roleName || (lang === "en" ? "this role" : lang === "hi" ? "इस भूमिका" : "is role"), at: S.company ? say("at", lang, { company: S.company }) : "" });
+}
+// a project from the resume that comes up and wasn't planned opens a new thread
+function maybeNewThread(text) {
+  const ps = st.resume && st.resume.projects ? st.resume.projects : [];
+  const lowT = text.toLowerCase();
+  const planned = new Set(P.questions.map((x) => (x.about || "").toLowerCase()));
+  const hit = ps.find((x) => x.name && x.name.length > 3 && lowT.includes(x.name.toLowerCase()) && !planned.has(x.name.toLowerCase()));
+  if (!hit || left() < 240) return;
+  const T = { en: `You mentioned ${hit.name}. What was the hardest part of building it?`, hinglish: `Aapne ${hit.name} mention kiya. Usse banane mein sabse mushkil part kya tha?`, hi: `आपने ${hit.name} का ज़िक्र किया। उसे बनाने में सबसे मुश्किल हिस्सा क्या था?` };
+  P.questions.splice(qi + 1, 0, { q: T[S.lang], kind: "resume", project: true, about: hit.name, keys: hit.stack.slice(0, 4) });
+}
+// next main question, within the time: drop areas that don't fit, keep the closing
+async function moveOn(lead) {
+  const my = turnId;
+  await wait(still() ? 0 : 250);
+  if (my !== turnId || !talking) return;
+  let i = qi + 1;
+  const closeAt = P.questions.length - 1;
+  const remain = left();
+  if (remain < 90) i = closeAt;
+  else { const planned = closeAt - i, per = 75; if (planned > 0 && remain < planned * per + 60) i = Math.max(i, closeAt - Math.max(1, Math.floor((remain - 60) / per))); }
+  if (i >= P.questions.length) return endInterview();
+  return askMain(i, lead);
+}
+async function closeWith(text, theyAsked) {
+  const lang = S.lang;
+  const reply = (theyAsked ? persp(answerAsk(text, lang)) : say("noQ", lang)) + " " + say("bye", lang);
+  const my = ++turnId; responded = my; phase = "speaking"; setState("talking", "Speaking…");
+  $("t-ack").textContent = ""; $("t-q").textContent = reply;
+  S.turns.push({ who: "them", text: reply, kind: "bye" });
+  if (canSpeak) await speak(reply, { voiceName: st.voice, lang, onWord: () => faceWord(face()) });
+  if (my !== turnId || !talking) return;
+  endInterview();
+}
+function pauseNow() {
+  const my = ++turnId; responded = my; phase = "paused";
+  stopListening(); setState("idle", "Paused");
+  const t = line("paused", S.lang);
+  $("t-ack").textContent = t;
+  if (canSpeak) speak(t, { voiceName: st.voice, lang: S.lang });
+  $("t-done").textContent = "Resume"; $("t-done").disabled = false;
+}
+function done() {
+  if (!talking) return;
+  if (phase === "paused") { $("t-done").textContent = "Done answering"; return speakThen(cur.q, { kind: "repeat" }); }
+  if (phase === "speaking") return interrupt();
+  finishAnswer();
+}
+$("t-done").addEventListener("click", done);
+$("t-pace").addEventListener("click", () => setPace(st.pace === "auto" ? "own" : "auto"));
 $("t-skip").addEventListener("click", () => {
-  if (phase === "speaking") { turnId++; cancelSpeech(); phase = "listening"; }
+  if (phase === "speaking") { turnId++; cancelSpeech(); stopBarge(); phase = "listening"; }
+  if (phase === "paused") { phase = "listening"; $("t-done").textContent = "Done answering"; }
   finishAnswer(true);
 });
 // only while it's your turn: the words so far and their timing are kept
 $("t-repeat").addEventListener("click", () => {
   if (!cur || !talking || phase !== "listening") return;
   const carry = listener ? { text: listener.text(), ms: listener.spokeMs() } : null;
-  stopListening();
+  stopListening(); pendingCarry = carry;
   const my = ++turnId;
   phase = "speaking"; $("t-done").disabled = true;
-  setState("talking", "Pip is repeating the question…");
-  speak(cur.q, { voiceName: st.voice }).then(() => {
+  setState("talking", "Repeating the question…");
+  speak(cur.q, { voiceName: st.voice, lang: S.lang, onWord: () => faceWord(face()) }).then(() => {
     if (my !== turnId || !talking) return;
     phase = "listening"; $("t-done").disabled = false;
-    if (typed) { setState("idle", "Your turn: type your answer."); $("t-type").focus(); }
+    if (typed) { setState("idle", listenLabel()); $("t-type").focus(); }
     else listen(carry && carry.text ? carry : null);
   });
 });
 $("t-mode").addEventListener("click", () => setMode(!typed));
 $("t-type").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finishAnswer(); } });
 $("t-end").addEventListener("click", () => endInterview());
+// Space or Enter on the page: interrupt the interviewer, or finish your answer
+document.addEventListener("keydown", (e) => {
+  if (!talking || e.repeat || !(e.code === "Space" || e.key === "Enter")) return;
+  const a = document.activeElement;
+  if (a && a !== document.body && /^(INPUT|TEXTAREA|SELECT|BUTTON|A|SUMMARY)$/.test(a.tagName)) return;
+  if (phase === "speaking" || phase === "listening") { e.preventDefault(); done(); }
+});
 
 async function endInterview(silent) {
   if (!talking) return;
-  // an answer in progress counts
-  if (phase === "listening") {
-    const text = typed ? $("t-type").value.trim() : listener ? listener.stop() : "";
-    if (text) S.turns.push({ who: "you", text, q: cur.q, kind: cur.kind, spokeMs: !typed && listener ? listener.spokeMs() : 0, typed });
+  if ((phase === "listening" || phase === "thinking") && answeredTurn !== turnId) {
+    const text = typed ? $("t-type").value.trim() : listener ? listener.text() : "";
+    if (text && intentOf(text) === "answer" && cur.kind !== "smalltalk") { S.turns.push({ who: "you", text, q: cur.q, kind: cur.kind, spokeMs: !typed && listener ? listener.spokeMs() : 0, typed }); thread.turns.push({ q: cur.q, a: text }); }
   }
-  talking = false; turnId++; $("t-done").disabled = true;
-  phase = "idle";
-  clearInterval(clock); clearTimeout(silenceT);
-  cancelSpeech(); stopListening();
+  if (thread && !thread.outcome && S.threads.includes(thread)) thread.outcome = "ended";
+  talking = false; turnId++; $("t-done").disabled = true; $("t-done").textContent = "Done answering"; $("t-done").classList.remove("is-prominent");
+  phase = "idle"; stopAsked = false;
+  clearInterval(clock); clearInterval(endT); clearTimeout(watchdogT);
+  cancelSpeech(); stopBarge(); stopListening(); $("reviewbox").hidden = true;
   if (stopLevel) { stopLevel(); stopLevel = null; }
   closeMic(); st.micOK = false;
-  const mb = $("mic-btn"); mb.disabled = false; mb.textContent = "Allow microphone"; $("row-mic").classList.remove("is-ok"); $("meter").hidden = true;
-  if (canListen) $("mic-t").textContent = "So Pip can hear your answers. Your browser will ask.";
+  const mb = $("mic-btn"); mb.disabled = false; mb.textContent = "Allow microphone"; $("row-mic").classList.remove("is-ok"); $("meter").hidden = true; $("mic-test").hidden = true;
+  if (canListen) $("mic-t").textContent = "So the interviewer can hear you. Your browser will ask.";
   if (selfStream) { selfStream.getTracks().forEach((t) => t.stop()); selfStream = null; $("selfie").hidden = true; }
   window.removeEventListener("beforeunload", unloadGuard);
   S.ended = Date.now();
-  const answered = S.turns.filter((t) => t.who === "you" && t.text.trim()).length;
+  const names = allowed();
+  // threads keep plain data for storage
+  S.threads = S.threads.map((t) => ({ q: t.q, turns: t.turns, depth: t.depth, outcome: t.outcome, hinted: t.hinted }));
+  const answered = S.turns.filter((t) => t.who === "you" && t.text.trim() && !t.meta).length;
   if (!answered) { if (!silent) { toast("No answers yet, so there's no report."); location.hash = "#/setup"; } return; }
   const id = S.id, brain = st.brain, sess = S;
   const saved = store.save(sess);
   if (!saved) { kept[id] = sess; toast("This browser's storage is full, so this report isn't in History. Download it to keep it."); }
   if (!silent) location.hash = "#/report/" + id;
   else if (saved) toast("The interview was saved to History.");
-  // written feedback from the on-device AI, when one is running (kept in memory while it's written)
   if (brain.tier > 1) {
     writing.add(id);
     if (location.hash === "#/report/" + id) drawReport(id);
-    const text = await brain.feedback(sess);
+    const text = await brain.feedback(sess, names);
     writing.delete(id);
     if (text) { sess.ai = text; sess.aiBy = brain.name; }
     const fresh = store.get(id);
@@ -487,60 +1058,93 @@ async function endInterview(silent) {
 function drawReport(id) {
   const s = store.get(id) || kept[id];
   if (!s) { location.hash = "#/history"; return; }
-  const r = report(s);
-  $("r-when").textContent = `${new Date(s.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${s.roleName}${s.job && s.job.title ? ` · ${s.job.title}${s.job.company ? " at " + s.job.company : ""}` : ""}`;
+  const lang = s.lang || "en", rep = report(s), T = (k, p) => r(k, lang, p);
+  $("r-when").textContent = `${new Date(s.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${s.roleName}${s.personaName ? " · with " + s.personaName : ""}${s.langName ? " · " + s.langName : ""}${s.job && s.job.title ? ` · ${s.job.title}${s.job.company ? " at " + s.job.company : ""}` : s.bucket && !s.bucket.single ? ` · bucket “${s.bucket.name}”` : ""}`;
+  $("r-good-h").textContent = T("wentWell"); $("r-fix-h").textContent = T("workOn");
+  const th = threads(s);
   const stats = $("r-stats"); stats.textContent = "";
-  const fillers = r.m.reduce((a, x) => a + x.fillerN, 0);
-  const star = r.m.length ? r.m.reduce((a, x) => a + x.starN, 0) / r.m.length : 0;
-  [[r.answers.length, "answers"], [r.wpm ? r.wpm : "–", "words a minute", r.wpm ? (r.wpm > 175 ? "fast" : r.wpm < 100 ? "slow" : "good") : ""],
-    [fillers, "filler words", fillers / Math.max(1, r.total) >= 0.03 ? "high" : "good"], [r.m.filter((x) => x.numbers).length + "/" + r.m.length, "answers with numbers"],
-    [star.toFixed(1) + "/4", "story structure (STAR)", star >= 3 ? "good" : star < 2 ? "high" : ""]].forEach(([v, l, cls]) => {
+  const fillers = rep.m.reduce((a, x) => a + x.fillerN, 0);
+  const depth = th.length ? (th.reduce((a, x) => a + x.depth, 0) / th.length).toFixed(1) : "–";
+  const lab = T("stats");
+  [[rep.answers.length, lab[0]], [rep.wpm ? rep.wpm : "–", lab[1], rep.wpm ? (rep.wpm > (lang === "hi" ? 160 : 175) ? "fast" : rep.wpm < (lang === "hi" ? 80 : 100) ? "slow" : "good") : ""],
+    [fillers, lab[2], fillers / Math.max(1, rep.total) >= 0.03 ? "high" : "good"], [rep.m.filter((x) => x.numbers).length + "/" + rep.m.length, lab[3]],
+    [depth, lang === "hi" ? "औसत गहराई (क्रॉस-सवाल)" : "average depth (cross-questions)"]].forEach(([v, l, cls]) => {
     const d = el("div", "stat" + (cls ? " is-" + cls : "")); d.append(el("b", null, String(v)), el("span", null, l)); stats.appendChild(d);
   });
   const g = $("r-good"); g.textContent = "";
-  (r.good.length ? r.good : ["You finished a practice interview. That's the hardest part."]).forEach((t) => g.appendChild(el("li", null, t)));
+  (rep.good.length ? rep.good : [T("g_done")]).forEach((t) => g.appendChild(el("li", null, t)));
   const f = $("r-fix"); f.textContent = "";
-  (r.fix.length ? r.fix : [{ t: "Nothing big stood out. Try a longer or tougher interview next." }]).forEach((x) => f.appendChild(el("li", null, x.t)));
-  // written feedback
+  (rep.fix.length ? rep.fix : [{ t: T("f_nothing") }]).forEach((x) => f.appendChild(el("li", null, x.t)));
+  // readiness per frequent requirement of the bucket or job
+  const rd = $("r-ready"), scores = {};
+  (s.threads || []).forEach((t, k) => { if (t.q && t.q.req && th[k]) scores[t.q.req] = Math.max(scores[t.q.req] || 0, th[k].score); });
+  const ready = s.bucket ? readiness(s.bucket, scores, lang) : [];
+  rd.hidden = !ready.length;
+  if (ready.length) {
+    $("r-ready-name").textContent = s.bucket.single ? s.bucket.name : `“${s.bucket.name}”`;
+    const ul = $("r-ready-list"); ul.textContent = "";
+    ready.forEach((x) => { const li = el("li", "ready__i lvl" + x.level); li.append(el("b", null, x.key), el("span", "muted", s.bucket.single ? "" : ` ${x.count} of ${x.n} jobs`), el("span", "tag " + (x.level === 2 ? "ok" : x.level === 1 ? "" : "warn"), x.label), el("p", "fine", x.tip)); ul.appendChild(li); });
+  }
   $("r-ai").hidden = !(s.ai || writing.has(id));
   $("r-ai-src").textContent = s.aiBy ? `by ${s.aiBy}, on your device` : "";
-  $("r-ai-t").textContent = s.ai || "Pip is writing it on your device. This can take a minute…";
-  // a better answer
-  const rw = $("r-rw"); rw.textContent = "";
-  if (r.rewrite) {
-    rw.append(el("h3", "h3", "Make your weakest answer stronger"));
-    rw.append(el("p", "muted", "The question: " + r.rewrite.q));
-    const before = el("blockquote", "quote"); before.textContent = r.rewrite.before || "(no answer)"; rw.append(before);
-    if (r.rewrite.missing.length) rw.append(el("p", null, "It was missing: " + r.rewrite.missing.map((m) => ({ situation: "the situation", task: "your task", action: "what you did", result: "the result" }[m])).join(", ") + ". Try this shape:"));
-    const ol = el("ol", "shape"); r.rewrite.after.forEach((t) => ol.appendChild(el("li", null, t))); rw.append(ol);
+  $("r-ai-t").textContent = s.ai || "Being written on your device. This can take a minute…";
+  const rw = $("r-rw"); rw.textContent = ""; rw.hidden = !rep.rewrite;
+  if (rep.rewrite) {
+    rw.append(el("h3", "h3", T("rwHead")));
+    rw.append(el("p", "muted", T("question") + rep.rewrite.q));
+    const before = el("blockquote", "quote"); before.textContent = rep.rewrite.before || T("none"); rw.append(before);
+    if (rep.rewrite.missing.length) rw.append(el("p", null, T("missing", { x: rep.rewrite.missing.map((m) => T("parts")[m]).join(", ") })));
+    const ol = el("ol", "shape"); rep.rewrite.after.forEach((t) => ol.appendChild(el("li", null, t))); rw.append(ol);
   }
-  // each answer
-  const box = $("r-answers"); box.textContent = "";
-  r.answers.forEach((a, k) => {
-    const x = r.m[k], d = el("details", "ans");
-    const sm = el("summary"); sm.append(el("span", "ans__q", a.q || "Answer " + (k + 1)), el("span", "ans__m", `${x.words} word${x.words === 1 ? "" : "s"}${x.wpm ? " · " + x.wpm + " wpm" : ""} · STAR ${x.starN}/4`));
+  // each question's thread
+  const box = $("r-threads"); box.textContent = "";
+  th.forEach((t, k) => {
+    const d = el("details", "ans");
+    const sm = el("summary"); sm.append(el("span", "ans__q", t.q), el("span", "ans__m", `${t.label}${t.depth ? " · " + t.depth + " follow-up" + (t.depth > 1 ? "s" : "") : ""}`));
     d.append(sm);
     const tags = el("div", "tags");
-    const tag = (t, cls) => tags.appendChild(el("span", "tag " + (cls || ""), t));
-    tag(x.numbers ? "Has numbers" : "No numbers", x.numbers ? "ok" : "warn");
-    tag(x.we > x.i * 1.5 && x.we >= 3 ? `"We" ${x.we}× vs "I" ${x.i}×` : `"I" ${x.i}× · "we" ${x.we}×`, x.we > x.i * 1.5 && x.we >= 3 ? "warn" : "");
-    if (x.fillerN) tag(`${x.fillerN} filler${x.fillerN > 1 ? "s" : ""}: ${Object.keys(x.fillers).slice(0, 3).join(", ")}`, x.fillerRate >= 0.03 ? "warn" : "");
-    if (x.hedges) tag(`${x.hedges} hedge${x.hedges > 1 ? "s" : ""}`, x.hedges > 2 ? "warn" : "");
-    ["situation", "task", "action", "result"].forEach((k2) => tag((x.star[k2] ? "✓ " : "✗ ") + k2, x.star[k2] ? "ok" : "warn"));
-    if (x.covered.length) tag("Job skills: " + x.covered.join(", "), "ok");
-    if (a.skipped) tag("Skipped", "warn");
-    d.append(tags, el("p", "ans__t", a.text || "(no answer)"));
+    t.strong.forEach((x) => tags.appendChild(el("span", "tag ok", "✓ " + x)));
+    t.tips.forEach((x) => tags.appendChild(el("span", "tag warn", x)));
+    d.append(tags);
+    const chain = el("div", "chain");
+    s.threads[k].turns.forEach((u, j) => {
+      if (j > 0 || u.q !== t.q) chain.appendChild(el("p", "chain__q", u.q));
+      const a = el("p", "chain__a" + (u.dontKnow ? " is-dk" : ""), u.a || T("none"));
+      a.tabIndex = 0; a.title = "Click to fix the text";
+      a.addEventListener("click", () => editAnswer(s, k, j, a));
+      a.addEventListener("keydown", (e) => { if (e.key === "Enter") editAnswer(s, k, j, a); });
+      chain.appendChild(a);
+    });
+    d.append(chain);
     box.appendChild(d);
   });
+  if (!th.length) box.appendChild(el("p", "muted", T("f_empty")));
   const tr = $("r-transcript"); tr.textContent = "";
-  s.turns.forEach((t) => { const p = el("p", "line line--" + t.who); p.append(el("b", null, t.who === "you" ? "You" : "Pip"), " " + (t.text || "(no answer)")); tr.appendChild(p); });
+  s.turns.forEach((t) => { const p = el("p", "line line--" + (t.who === "you" ? "you" : "them") + (t.meta ? " is-meta" : "")); p.append(el("b", null, t.who === "you" ? "You" : s.personaName || "Pip"), " " + ([t.ack, t.text].filter(Boolean).join(" ") || T("none"))); tr.appendChild(p); });
   $("r-dl").onclick = () => {
-    const blob = new Blob([asText(s, r)], { type: "text/plain" }), a = el("a");
+    const blob = new Blob([asText(s, rep)], { type: "text/plain" }), a = el("a");
     a.href = URL.createObjectURL(blob); a.download = `interview-practice-${new Date(s.started).toISOString().slice(0, 10)}.txt`;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   $("r-print").onclick = () => window.print();
   $("r-again").onclick = () => { location.hash = st.resume || st.noResume ? "#/setup" : "#/"; };
+}
+// fix a misheard answer; the report re-scores
+function editAnswer(s, k, j, node) {
+  if (node.querySelector("textarea")) return;
+  const u = s.threads[k].turns[j], ta = el("textarea"); ta.value = u.a || ""; ta.rows = 3;
+  const ok = el("button", "btn btn--ghost", "Save"); ok.type = "button";
+  node.textContent = ""; node.append(ta, ok); ta.focus();
+  ta.addEventListener("click", (e) => e.stopPropagation());
+  ta.addEventListener("keydown", (e) => e.stopPropagation());
+  ok.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const old = u.a; u.a = ta.value.trim();
+    const turn = s.turns.find((t) => t.who === "you" && t.text === old && !t.meta);
+    if (turn) turn.text = u.a;
+    if (!store.save(s)) kept[s.id] = s;
+    drawReport(s.id);
+  });
 }
 
 // ---------- history ----------
@@ -549,9 +1153,9 @@ function drawHistory() {
   $("hist-empty").hidden = list.length > 0; $("hist-clear").hidden = !list.length;
   for (const s of list) {
     const li = el("li", "hist__item"), a = el("a", "hist__go");
-    const n = s.turns.filter((t) => t.who === "you" && t.text.trim()).length;
+    const n = s.turns.filter((t) => t.who === "you" && t.text.trim() && !t.meta).length;
     a.href = "#/report/" + s.id;
-    a.append(el("b", null, s.roleName || "Practice interview"), el("span", "muted", `${new Date(s.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${n} answer${n === 1 ? "" : "s"} · ${s.style}`));
+    a.append(el("b", null, s.roleName || "Practice interview"), el("span", "muted", `${new Date(s.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${s.personaName || "Pip"} · ${s.langName || "English"} · ${n} answer${n === 1 ? "" : "s"}`));
     const x = el("button", "iconbtn", "×"); x.type = "button"; x.setAttribute("aria-label", "Delete this interview");
     x.addEventListener("click", () => { store.remove(s.id); drawHistory(); toast("Deleted."); });
     li.append(a, x); ul.appendChild(li);
@@ -563,7 +1167,13 @@ $("hist-clear").addEventListener("click", () => {
   store.clear(); b.dataset.sure = ""; b.textContent = "Delete all"; drawHistory();
 });
 
-// a link from Fledgeboard can carry the job: #/?job=greenhouse/acme/123
-const jm = location.hash.match(/job=([^&]+)/);
-if (jm) sessionStorage.setItem("fbi_job", decodeSafe(jm[1]));
+// for tests
+// the plan the interview would use now, without starting it (tests)
+function previewPlan() {
+  const role = roleOf($("role").value.trim() || (st.job && st.job.title) || (st.bucket && st.bucket.prof.familyName) || "");
+  const company = $("company").value.trim() || (st.job && st.job.company) || "";
+  const bucket = st.bucket ? { questions: bucketQs(st.bucket.prof, match(st.bucket.prof, st.resume), st.resume, st.lang) } : null;
+  return plan({ resume: st.resume, role, job: st.bucket ? bucketJob(st.bucket) : st.job, company, minutes: st.minutes, style: st.style, lang: st.lang, persona: persona(), round: st.round, bucket });
+}
+window.__fbi = { intentOf, silenceNeeded, badNames, st, plan: () => P || previewPlan(), state: () => ({ phase, qi, talking, pace: st.pace, typed, threads: S && S.threads, lang: S && S.lang, turns: S && S.turns, session: S }) };
 route();

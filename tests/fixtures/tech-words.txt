@@ -1,0 +1,19 @@
+Priya Sharma
+Data Analyst · priya@example.com
+
+SKILLS
+CSV, Excel, REST API, SQL, Python, Power BI, JSON, PDF reports
+
+PROJECTS
+Sales Pulse | Python, Pandas, Excel
+• Cleaned 40,000 rows of CSV exports from three stores into one Excel model
+• Built a REST API endpoint that serves the weekly numbers as JSON
+CSV Export Tool
+• Exports the CRM data to CSV and PDF every Monday for 6 managers
+• Wrote the SQL queries behind it
+• Cut report time from 3 hours to 20 minutes
+
+EXPERIENCE
+Analyst Intern, Northwind Retail                      2024
+• Automated Excel reports with Python and a REST API
+• Moved 12 dashboards to Power BI

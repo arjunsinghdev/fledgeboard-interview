@@ -1,0 +1,11 @@
+Rahul Verma
+Backend developer
+
+PROJECTS
+• Built a CSV import pipeline in Go that loads 2 lakh rows a night
+• Added a REST API over it with rate limiting
+Docker
+• Containerised the services and wrote the compose file
+
+EDUCATION
+B.Tech, Example Institute of Technology 2021-2025

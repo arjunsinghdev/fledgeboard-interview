@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Fledgeboard Interview · practise interviews out loud, free</title>
-  <meta name="description" content="Practise a job interview out loud with Pip. Questions from your resume and the job, a live transcript, and feedback on every answer. Free, no account, runs in your browser.">
+  <meta name="description" content="Practise a job interview out loud in English, Hinglish or Hindi. An interviewer who cross-questions your resume, projects and the job, then shows you what to fix. Free, no account, runs in your browser.">
   <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
   <meta property="og:title" content="Fledgeboard Interview: practise interviews out loud, free">
-  <meta property="og:description" content="Questions from your resume and the job, a live transcript, and feedback on every answer. No account. Runs in your browser.">
+  <meta property="og:description" content="Cross-questions on your projects and the job, in English, Hinglish or Hindi. No account. Runs in your browser.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/app.css?v=2">
+  <link rel="stylesheet" href="css/app.css?v=3">
   <script>try { var t = localStorage.getItem("fbi_theme"); if (t) document.documentElement.dataset.theme = JSON.parse(t); } catch (e) {}</script>
 </head>
 <body>
@@ -32,11 +32,28 @@
     <section class="view" id="v-home" data-view="home">
       <div class="hero">
         <div class="hero__copy">
-          <p class="eyebrow"><span class="dot"></span> Free · no account · runs in your browser</p>
+          <p class="eyebrow"><span class="dot"></span> Free · no account · English, Hinglish, हिन्दी</p>
           <h1>Practise your next interview <em>out loud.</em></h1>
-          <p class="lede">Pip asks you questions from your resume and the job, listens, digs into vague answers, and then shows you exactly what to fix.</p>
+          <p class="lede">A practice interviewer asks about your projects and the job, cross-questions what you say like a real one, and then shows you exactly what to fix.</p>
         </div>
-        <div class="hero__pip"><div class="pip pip--hero" id="pip-hero" data-state="idle"></div><div class="bubble" id="hero-bubble">Hi, I'm Pip. Show me your resume and I'll interview you.</div></div>
+        <div class="hero__pip"><div class="pip pip--hero" id="pip-hero" data-state="idle"></div><div class="bubble" id="hero-bubble">Hi, I'm Pip. Drop your resume and pick an interviewer.</div></div>
+      </div>
+
+      <div class="card fbcard" id="fb-card" hidden>
+        <p class="fbcard__h">From Fledgeboard <span class="muted" id="fb-job"></span></p>
+        <div class="fbcard__row" id="fb-cv" hidden>
+          <div class="fbcard__t"><b>Use the resume saved on Fledgeboard?</b></div>
+          <div class="fbcard__b"><button class="btn" type="button" id="fb-use">Use it</button><button class="btn btn--ghost" type="button" id="fb-no">No thanks</button></div>
+          <p class="err" id="fb-err" role="alert" hidden></p>
+        </div>
+        <div class="fbcard__row" id="fb-bk" hidden>
+          <div class="fbcard__t"><b>Use a job bucket from Fledgeboard?</b><span class="muted">The interview is built from what those jobs keep asking for.</span></div>
+          <div class="fbcard__b"><button class="btn" type="button" id="bk-use">Choose a bucket</button><button class="btn btn--ghost" type="button" id="bk-no">No thanks</button></div>
+          <div class="bklist" id="bk-list" hidden></div>
+          <p class="fine" id="bk-t" role="status"></p>
+          <p class="err" id="bk-err" role="alert" hidden></p>
+        </div>
+        <span class="fine">Anything you choose comes straight from your Fledgeboard tab on this computer, with no server in between, and stays on this device like an upload.</span>
       </div>
 
       <div class="card start">
@@ -62,24 +79,36 @@
       <div class="last" id="last" hidden></div>
 
       <div class="how">
-        <div class="how__step"><span class="n">1</span><b>Your resume</b><p>Pip reads your projects, roles and skills, and spots what an interviewer will poke at.</p></div>
-        <div class="how__step"><span class="n">2</span><b>A real conversation</b><p>Questions out loud, follow-ups when an answer is vague, your words live on screen.</p></div>
-        <div class="how__step"><span class="n">3</span><b>Honest feedback</b><p>Pace, filler words, structure, numbers, and a better version of your weakest answer.</p></div>
+        <div class="how__step"><span class="n">1</span><b>Your resume</b><p>Your projects, their stack and numbers are read, and you can fix anything misread.</p></div>
+        <div class="how__step"><span class="n">2</span><b>A real conversation</b><p>Meera, Rohan or Ananya asks out loud, in English, Hinglish or Hindi, and digs into what you say until it's clear.</p></div>
+        <div class="how__step"><span class="n">3</span><b>Honest feedback</b><p>Each question's thread: where you were strong, where you got stuck, and how to answer better.</p></div>
       </div>
     </section>
 
     <!-- 2. resume check -->
     <section class="view" id="v-check" data-view="check" hidden>
-      <div class="head"><button class="back" type="button" data-go="#/" aria-label="Back to start">←</button><div><p class="eyebrow">Step 1 of 2</p><h2>A quick look at your resume</h2></div></div>
+      <div class="head"><button class="back" type="button" data-go="#/" aria-label="Back to start">←</button><div><p class="eyebrow">Step 1 of 2</p><h2>What the interviewer understood</h2></div></div>
       <div class="grid2">
+        <div class="card">
+          <h3>Your projects</h3>
+          <p class="fine" style="margin-top:0">Questions come from these. Fix a name or stack if it's wrong.</p>
+          <ul class="projects" id="cv-projects"></ul>
+          <details class="addproj" id="addproj">
+            <summary>Add a missing project</summary>
+            <div class="addproj__f">
+              <label class="label" for="ap-name">Name</label><input id="ap-name" placeholder="e.g. Ledgerly">
+              <label class="label" for="ap-stack">Stack</label><input id="ap-stack" placeholder="e.g. Go, React, PostgreSQL">
+              <label class="label" for="ap-what">What it does, with a number if you have one</label><input id="ap-what" placeholder="e.g. Expense splitting for 1,200 students">
+              <button class="btn btn--ghost" type="button" id="ap-add">Add project</button>
+            </div>
+          </details>
+        </div>
         <div class="card">
           <p class="who"><b id="cv-name">Your resume</b> <span id="cv-meta"></span></p>
           <ul class="notes" id="cv-notes"></ul>
-          <p class="fine">For a full check and rewording, use <a href="https://arjunsinghdev.github.io/fledgeboard/resume/" target="_blank" rel="noopener">Fledgeboard's free resume tools</a>.</p>
-        </div>
-        <div class="card">
-          <h3>What Pip will ask about</h3>
+          <h3 class="h3" style="margin-top:16px">Also on your resume</h3>
           <ul class="topics" id="cv-topics"></ul>
+          <p class="fine">For a full check and rewording, use <a href="https://arjunsinghdev.github.io/fledgeboard/resume/" target="_blank" rel="noopener">Fledgeboard's free resume tools</a>.</p>
         </div>
       </div>
       <div class="actions"><button class="btn btn--big" type="button" data-go="#/setup">Set up the interview <span aria-hidden="true">→</span></button></div>
@@ -90,15 +119,25 @@
       <div class="head"><button class="back" type="button" id="setup-back" aria-label="Back">←</button><div><p class="eyebrow">Step 2 of 2</p><h2>Set up your interview</h2></div></div>
       <div class="setup">
         <div class="setup__main">
+          <div class="card">
+            <h3 class="h3">Your interviewer</h3>
+            <div class="personas" role="radiogroup" aria-label="Interviewer" id="personas"></div>
+            <span class="label">Language</span>
+            <div class="seg" role="radiogroup" aria-label="Language" id="lang">
+              <button type="button" role="radio" data-v="en">English</button><button type="button" role="radio" data-v="hinglish">Hinglish</button><button type="button" role="radio" data-v="hi" lang="hi">हिन्दी</button>
+            </div>
+          </div>
+
           <div class="card row" id="row-mic">
             <span class="row__ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></span>
-            <div class="row__t"><b>Microphone</b><span id="mic-t">So Pip can hear your answers. Your browser will ask.</span><div class="meter" id="meter" hidden><i></i></div></div>
-            <button class="btn btn--dark" type="button" id="mic-btn">Allow microphone</button>
+            <div class="row__t"><b>Microphone</b><span id="mic-t">So the interviewer can hear you. Your browser will ask.</span><div class="meter" id="meter" hidden><i></i></div><p class="heard" id="heard" hidden></p></div>
+            <div class="row__btns"><button class="btn btn--dark" type="button" id="mic-btn">Allow microphone</button><button class="btn btn--ghost" type="button" id="mic-test" hidden>Test for 5 s</button></div>
           </div>
           <div class="card row">
             <span class="row__ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h4l5 4v-13l-5 4Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></span>
-            <div class="row__t"><b>Pip's voice</b><span>Play a line to check your volume.</span>
-              <select id="voice" class="select select--inline" aria-label="Pip's voice"></select></div>
+            <div class="row__t"><b>Interviewer's voice</b><span>Play a line to check how it sounds.</span>
+              <select id="voice" class="select select--inline" aria-label="Interviewer's voice"></select>
+              <span class="fine" id="voice-hint" hidden></span></div>
             <button class="btn btn--ghost" type="button" id="voice-test">Play test</button>
           </div>
           <div class="card row">
@@ -112,6 +151,10 @@
             <div class="fields">
               <label class="label" for="role">Role you're preparing for</label>
               <div class="rolebox"><input id="role" list="roles" placeholder="e.g. Software engineer, Data analyst" autocomplete="off"><datalist id="roles"></datalist></div>
+              <label class="label" for="company">Company <span class="opt">optional</span></label>
+              <input id="company" placeholder="e.g. Razorpay, a fintech startup" autocomplete="off">
+              <label class="label" for="round">Round <span class="opt">in the style of; not any company's real questions</span></label>
+              <select id="round" class="select"></select>
               <details class="jobbox" id="jobbox">
                 <summary>Add the job you're applying for <span class="opt">optional, better questions</span></summary>
                 <label class="label" for="job-link">A Fledgeboard, Greenhouse, Lever or Ashby job link</label>
@@ -124,23 +167,30 @@
               <div class="seg" role="radiogroup" aria-label="Length" id="len">
                 <button type="button" role="radio" data-v="15">15 min</button><button type="button" role="radio" data-v="30">30 min</button><button type="button" role="radio" data-v="45">45 min</button>
               </div>
-              <span class="label">Interviewer style</span>
-              <div class="seg" role="radiogroup" aria-label="Interviewer style" id="style">
+              <span class="label">How hard</span>
+              <div class="seg" role="radiogroup" aria-label="How hard" id="style">
                 <button type="button" role="radio" data-v="friendly">Friendly</button><button type="button" role="radio" data-v="realistic">Realistic</button><button type="button" role="radio" data-v="tough">Tough</button>
               </div>
-              <label class="check"><input type="checkbox" id="auto"> Move on when I stop talking for 5 seconds</label>
+              <span class="label">Turn-taking</span>
+              <div class="pace" role="radiogroup" aria-label="Turn-taking" id="pace">
+                <button type="button" role="radio" data-v="auto"><b>Natural conversation</b><span>The interviewer notices when you've finished and replies. Pause to think anytime; keep talking to carry on.</span></button>
+                <button type="button" role="radio" data-v="own"><b>Talk at your own pace</b><span>Nothing moves on by itself. The next question comes when you press Done (or Enter).</span></button>
+              </div>
+              <label class="check"><input type="checkbox" id="review"> Let me check each answer's text before it counts</label>
             </div>
           </div>
         </div>
 
         <aside class="setup__side">
           <div class="card pipcard">
-            <div class="pip pip--card" id="pip-setup" data-state="idle"></div>
-            <b>Pip</b><span class="muted">your interviewer</span>
+            <div class="face face--card" id="face-setup" data-state="idle"></div>
+            <b id="who-name">Meera</b><span class="muted" id="who-role">HR, talent team</span>
+            <div class="cover" id="cover" hidden><b>What this interview will cover</b><span class="muted" id="cover-name"></span><ul id="cover-list"></ul></div>
             <ol class="plan" id="plan"></ol>
             <div class="tier" id="tier">
               <p class="tier__now" id="tier-now"></p>
               <div id="tier-opts"></div>
+              <div id="rec-opts"></div>
             </div>
             <button class="hold" type="button" id="start" aria-describedby="start-hint"><span class="hold__fill" aria-hidden="true"></span><span class="hold__t">Hold to start</span></button>
             <p class="fine center" id="start-hint">Press and hold, or press Enter.</p>
@@ -153,20 +203,28 @@
     <section class="view" id="v-talk" data-view="talk" hidden>
       <div class="talk">
         <div class="talk__bar">
-          <span class="chip" id="t-count">Question 1</span>
+          <span class="chip" id="t-count">Warm-up</span>
           <span class="chip chip--soft" id="t-tier"></span>
+          <button class="chip chip--btn" type="button" id="t-pace" aria-label="Switch turn-taking">Natural</button>
           <span class="timer" id="t-time" aria-live="off">30:00</span>
         </div>
         <div class="stage">
-          <div class="pip pip--stage" id="pip-talk" data-state="idle"></div>
-          <p class="state" id="t-state" aria-live="polite">Pip is getting ready…</p>
+          <div class="face face--stage" id="face-talk" data-state="idle"></div>
+          <p class="who2"><b id="t-name">Meera</b> <span class="muted" id="t-role"></span></p>
+          <p class="state" id="t-state" aria-live="polite">Getting ready…</p>
           <video class="selfie" id="selfie" muted playsinline hidden></video>
         </div>
+        <p class="ack" id="t-ack"></p>
         <div class="q" id="t-q" aria-live="polite"></div>
-        <div class="said" id="t-said" aria-live="off"><span class="said__ph">Your answer appears here as you speak.</span></div>
+        <div class="saidwrap"><div class="said" id="t-said" aria-live="off"><span class="said__ph">Your answer appears here as you speak.</span></div><div class="endcue" id="endcue" hidden aria-live="polite"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15"/><circle class="endcue__run" cx="18" cy="18" r="15"/></svg><span>Got it… keep talking to carry on</span></div></div>
         <div class="typebox" id="typebox" hidden>
           <label class="sr" for="t-type">Type your answer</label>
           <textarea id="t-type" rows="4" placeholder="Type your answer. Ctrl + Enter to send."></textarea>
+        </div>
+        <div class="reviewbox" id="reviewbox" hidden>
+          <label class="label" for="t-fix">Fix the text if it misheard you, then continue</label>
+          <textarea id="t-fix" rows="4"></textarea>
+          <button class="btn" type="button" id="t-fix-go">Continue</button>
         </div>
         <div class="talk__ctl">
           <button class="btn btn--big" type="button" id="t-done" disabled>Done answering</button>
@@ -185,12 +243,13 @@
       <div class="head"><button class="back" type="button" data-go="#/history" aria-label="Back to history">←</button><div><p class="eyebrow" id="r-when"></p><h2>Your feedback</h2></div></div>
       <div class="stats" id="r-stats"></div>
       <div class="grid2">
-        <div class="card"><h3 class="h3 good">What went well</h3><ul class="list" id="r-good"></ul></div>
-        <div class="card"><h3 class="h3 fix">What to work on first</h3><ol class="list" id="r-fix"></ol></div>
+        <div class="card"><h3 class="h3 good" id="r-good-h">What went well</h3><ul class="list" id="r-good"></ul></div>
+        <div class="card"><h3 class="h3 fix" id="r-fix-h">What to work on first</h3><ol class="list" id="r-fix"></ol></div>
       </div>
-      <div class="card ai" id="r-ai" hidden><h3 class="h3">Pip's written feedback <span class="opt" id="r-ai-src"></span></h3><div id="r-ai-t" class="ai__t"></div></div>
+      <div class="card" id="r-ready" hidden><h3 class="h3">Readiness for <span id="r-ready-name"></span></h3><p class="fine" style="margin-top:0">How you look on what these jobs ask for most, from your resume and your answers today.</p><ul class="ready" id="r-ready-list"></ul></div>
+      <div class="card ai" id="r-ai" hidden><h3 class="h3">Written feedback <span class="opt" id="r-ai-src"></span></h3><div id="r-ai-t" class="ai__t"></div></div>
       <div class="card" id="r-rw"></div>
-      <div class="card"><h3 class="h3">Answer by answer</h3><div id="r-answers"></div></div>
+      <div class="card"><h3 class="h3">Question by question</h3><p class="fine" style="margin-top:0">Each question with its cross-questions. Tap an answer to fix its text if it was misheard; the scores update.</p><div id="r-threads"></div></div>
       <details class="card"><summary class="h3">Full transcript</summary><div id="r-transcript" class="transcript"></div></details>
       <div class="actions">
         <button class="btn btn--ghost" type="button" id="r-dl">Download report</button>
@@ -209,9 +268,9 @@
   </main>
 
   <footer class="foot">
-    <p>Part of <a href="https://arjunsinghdev.github.io/fledgeboard/">Fledgeboard</a>, free job search straight from company career pages. Pip is software, not a person. Your resume, answers and reports are kept on this device; this site has no server that stores them. Two things can go to your browser's speech service: your voice, when your browser turns it into text (Chrome and Edge send it to Google or Microsoft; type your answers to avoid that), and Pip's lines, which can quote your resume, if you pick a voice marked &ldquo;online&rdquo;. Voices on this device are listed first. Feedback is a practice aid, not a hiring score.</p>
+    <p>Part of <a href="https://arjunsinghdev.github.io/fledgeboard/">Fledgeboard</a>, free job search straight from company career pages. The interviewers are software, not people, and they know nothing real about any company. Your resume, answers and reports are kept on this device; this site has no server that stores them. Two things can go to your browser's speech service: your voice, when your browser turns it into text (Chrome and Edge send it to Google or Microsoft unless on-device recognition is on; type your answers to avoid that), and the interviewer's lines, which can quote your resume, if you pick a voice marked &ldquo;online&rdquo;. Feedback is a practice aid, not a hiring score.</p>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script type="module" src="js/app.js?v=2"></script>
+  <script type="module" src="js/app.js?v=3"></script>
 </body>
 </html>

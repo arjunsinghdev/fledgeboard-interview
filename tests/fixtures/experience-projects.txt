@@ -1,0 +1,13 @@
+Neha Kulkarni
+Backend Engineer
+
+Experience
+Software Engineer, Zeta    Jul 2022 – Present
+Project: Card Issuing Platform
+- Designed the card-limit service in Java and Spring Boot, handling 5,000 requests per second
+- Reduced failed transactions by 18%
+Project: Merchant Onboarding
+- Led a team of 3 to rebuild onboarding with Kafka; onboarding time went from 3 days to 4 hours
+
+Skills
+Java, Spring Boot, Kafka, PostgreSQL, AWS

@@ -1,0 +1,16 @@
+Aman Gupta
+Full Stack Developer
+
+Key Projects
+QuickBite (React, Node.js, MongoDB)    Mar 2024 – Jun 2024
+- Food ordering app for college canteens; 50 orders a day
+Tech: React, Node.js, MongoDB, Razorpay
+Docuchat
+- Chat with your PDFs using LangChain and OpenAI embeddings
+Stack: Python, FastAPI, LangChain, Pinecone
+- Answers in under 2 seconds for 100-page files
+Library Manager [Java, MySQL]
+- Desktop app for the college library, 5,000 books catalogued
+
+Education
+B.E. Computer Engineering, Pune University    2020 – 2024

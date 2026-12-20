@@ -1,0 +1,12 @@
+Pooja Yadav
+Software Developer
+
+प्रोजेक्ट्स
+Kisan Mandi App | Kotlin, Firebase    2024
+- किसानों के लिए मंडी भाव दिखाने वाला ऐप, 5,000 डाउनलोड
+- Offline mode banaya taaki gaon mein bina internet ke bhi chale
+Hostel Attendance System | Python, OpenCV
+- चेहरे से हाज़िरी, 300 छात्रों के लिए
+
+शिक्षा
+B.Tech, AKTU    2020 – 2024

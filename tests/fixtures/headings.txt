@@ -1,0 +1,19 @@
+Rahul Verma
+Data Analyst
+rahul@example.com
+
+Academic Projects
+Sales Forecasting Dashboard | Python, Pandas, Power BI    2024
+- Forecast monthly sales for 120 stores with 8% error
+- Dashboard used weekly by the regional team
+
+Personal Projects
+Cricket Stats Bot — a Telegram bot that answers IPL questions
+- Python and SQLite, 2,000 monthly users
+
+Projects & Achievements
+Smart India Hackathon finalist: Crop Price Predictor (Python, scikit-learn)
+- Predicted mandi prices for 15 crops, 4th of 220 teams
+
+Education
+B.Sc Statistics, Delhi University    2021 – 2024

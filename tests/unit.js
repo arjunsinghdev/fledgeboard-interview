@@ -1,0 +1,265 @@
+// Unit tests, run in a browser page (tests/unit.html). Results in window.results.
+import { intentOf, judge, next, newThread, norm, unknownNames, allowedNames, silenceNeeded, rephrase, langOf } from "../js/convo.js";
+import { fillers } from "../js/analyze.js";
+import { correct, bestAlt, joinNoDup, rankVoices, wantEdge, speakable } from "../js/voice.js";
+import { readText, parse } from "../js/resume.js";
+import { extractProjects, nameOK } from "../js/projects.js";
+import { plan } from "../js/planner.js";
+import { Brain } from "../js/brain.js";
+import { PERSONAS } from "../js/personas.js";
+import { profile, match, summary, questions as bucketQs } from "../js/buckets.js";
+
+const out = { pass: 0, fail: 0, failures: [], sections: {} };
+let sec = "";
+const section = (s) => { sec = s; out.sections[s] = { pass: 0, fail: 0 }; };
+function ok(cond, name, info) {
+  if (cond) { out.pass++; out.sections[sec].pass++; }
+  else { out.fail++; out.sections[sec].fail++; out.failures.push(`[${sec}] ${name}${info !== undefined ? " → " + JSON.stringify(info) : ""}`); }
+}
+
+// ---------- 1. intents: 60+ utterances in three languages, with ASR slips ----------
+section("intents");
+const I = [
+  ["umm I don't understand what you want to know", "clarify"], ["I didn't get you", "clarify"], ["sorry what do you mean", "clarify"], ["can you explain the question", "clarify"],
+  ["I'm not sure what you're asking", "clarify"], ["what exactly are you looking for", "clarify"], ["could you rephrase that please", "clarify"], ["i dont understand", "clarify"],
+  ["matlab kya", "clarify"], ["samjha nahi", "clarify"], ["samajh nahi aaya sir", "clarify"], ["aap kya pooch rahe ho", "clarify"], ["thoda explain karo", "clarify"],
+  ["समझ नहीं आया", "clarify"], ["क्या मतलब है आपका", "clarify"], ["what you mean by that", "clarify"], ["i did not under stand", "answer"],
+  ["can you repeat that", "repeat"], ["sorry?", "repeat"], ["come again", "repeat"], ["say that again please", "repeat"], ["phir se bolo", "repeat"], ["ek baar aur", "repeat"], ["दोबारा बोलिए", "repeat"], ["pardon", "repeat"],
+  ["let me think", "think"], ["give me a minute", "think"], ["one second", "think"], ["ek minute", "think"], ["sochne do", "think"], ["सोचने दो", "think"], ["hold on", "think"],
+  ["I don't know", "dont_know"], ["no idea honestly", "dont_know"], ["I haven't worked on that", "dont_know"], ["pata nahi", "dont_know"], ["maine kabhi nahi kiya", "dont_know"], ["मुझे नहीं पता", "dont_know"], ["i dont really know", "dont_know"], ["I can't remember", "dont_know"],
+  ["skip this one", "skip"], ["next question", "skip"], ["let's move on", "skip"], ["agla question", "skip"], ["छोड़ो", "skip"], ["pass", "skip"],
+  ["stop the interview", "stop"], ["I want to end the interview", "stop"], ["band karo", "stop"], ["बस करो", "stop"],
+  ["can we take a break", "pause"], ["ruko", "pause"],
+  ["do you mean college or work?", "clarify_q"], ["should I talk about my internship or my project?", "clarify_q"], ["college ya internship?", "clarify_q"],
+  ["are you a real person?", "question_to_interviewer"], ["is this being recorded", "question_to_interviewer"], ["what about you?", "question_to_interviewer"], ["how many rounds are there", "question_to_interviewer"], ["aap kaun ho?", "question_to_interviewer"],
+  ["umm", "filler"], ["uh hmm", "filler"], ["haan toh", "filler"], ["अं", "filler"], ["", "empty"],
+  ["this is stupid", "rude"], ["shut up", "rude"],
+  ["did you watch the cricket match", "off_topic"], ["tell me a joke", "off_topic"],
+  ["நான் ஒரு திட்டத்தில் வேலை செய்தேன்", "other_lang"],
+  ["I built the payments API in Go and cut latency from 400 to 120 ms", "answer"], ["yes I have", "answer"], ["no", "answer"], ["okay so basically I led a team of three", "answer"],
+  ["maine ek project banaya tha jisme React use kiya", "answer"], ["मैंने एक ऐप बनाया जिसमें 500 यूज़र्स थे", "answer"],
+  ["I don't know the exact number but it was around 40 percent faster because we added caching", "answer"], ["I understand, so in my internship I wrote the tests", "answer"]
+];
+for (const [u, want] of I) { const got = intentOf(u); ok(got === want, `"${u}"`, { want, got }); }
+out.intentCount = I.length;
+
+// ---------- 2. fillers ----------
+section("fillers");
+const FL = [
+  ["um so I built it", { um: 1 }], ["agar time hota toh main karta", {}], ["toh maine socha ki", { toh: 1 }], ["basically it was like, you know, slow", { basically: 1, like: 1, "you know": 1 }], ["I like React", {}], ["it's working, right?", { right: 1 }],
+  ["matlab, maine kiya", { matlab: 1 }], ["iska matlab yeh hai", {}], ["तो मैंने सोचा", { "तो": 1 }], ["अगर समय होता तो करता", {}], ["haan main ready hoon", {}], ["you are right about that", {}]
+];
+for (const [t, want] of FL) {
+  const f = fillers(t), got = f.counts || {};
+  const same = Object.keys(want).every((k) => got[k] === want[k]) && Object.keys(got).every((k) => want[k] === got[k]);
+  ok(same, `fillers("${t}")`, { want, got });
+}
+
+// ---------- 3. corrections ----------
+section("corrections");
+const C = [["I used go lang and react js", "I used Go and React"], ["deployed on kuber net is", "deployed on Kubernetes"], ["the data was in my sequel", "the data was in MySQL"], ["post gress and node js", "PostgreSQL and Node.js"],
+  ["written in java script", "written in JavaScript"], ["hosted on A W S", "hosted on AWS"], ["built with next js", "built with Next.js"], ["a dot net service", "a .NET service"], ["I know C plus plus", "I know C++"],
+  ["fast API backend", "FastAPI backend"], ["stored in mongo DB", "stored in MongoDB"], ["wrote sequel queries", "wrote SQL queries"]];
+for (const [a, b] of C) { const got = correct(a); ok(got === b, `correct("${a}")`, { want: b, got }); }
+ok(correct("I worked on stack watch", ["Stackwatch"]) === "I worked on Stackwatch", "resume term joined", correct("I worked on stack watch", ["Stackwatch"]));
+ok(correct("the ledgerli app", ["Ledgerly"]) === "the Ledgerly app", "resume term by closeness", correct("the ledgerli app", ["Ledgerly"]));
+ok(bestAlt([{ transcript: "I used cube control", confidence: 0.8 }, { transcript: "I used kubectl", confidence: 0.7 }], ["kubectl"]) === "I used kubectl", "alternative with a known term wins");
+ok(joinNoDup("I built the payment service in", "service in Go last year") === "I built the payment service in Go last year", "restart overlap removed");
+
+// ---------- 4. projects: real names only ----------
+section("projects");
+const FIX = {
+  "headings.txt": ["Sales Forecasting Dashboard", "Cricket Stats Bot", "Crop Price Predictor"], "experience-projects.txt": ["Card Issuing Platform", "Merchant Onboarding"],
+  "link-title.txt": ["Expense Tracker", "Pomodoro Cli"], "stack-styles.txt": ["QuickBite", "Docuchat", "Library Manager"], "bullets.txt": ["Plant Doctor", "Resume Ranker", "Hostel Mess Feedback"],
+  "hinglish.txt": ["Kisan Mandi App", "Hostel Attendance System"], "tech-words.txt": ["Sales Pulse", ""], "no-title.txt": ["", ""]
+};
+const resumes = {};
+for (const [f, want] of Object.entries(FIX)) {
+  const R = parse(readText(await (await fetch("fixtures/" + f)).text()));
+  R.projects = extractProjects(R);
+  resumes[f] = R;
+  const names = R.projects.map((p) => p.name);
+  ok(JSON.stringify(names) === JSON.stringify(want), `${f} project names`, { want, got: names });
+  const TECHWORD = /^(csv|excel|rest api|api|sql|docker|pdf|json|python|power bi|go)$/i;
+  ok(!names.some((n) => TECHWORD.test(n)), `${f}: no tech word as a name`, names);
+}
+for (const n of ["CSV", "Excel", "REST API", "SQL", "Docker", "PDF", "CSV Export Tool", "Built a CSV import pipeline in Go", "JSON API", "Python Script"]) ok(!nameOK(n), `"${n}" is not a project name`);
+for (const n of ["Fledgeboard", "Stackwatch", "Sales Pulse", "Kisan Mandi App", "TypeRace", "Plant Doctor"]) ok(nameOK(n), `"${n}" is a project name`);
+
+// ---------- 5. planned questions cite only real things ----------
+section("plan cites");
+for (const [f, R] of Object.entries(resumes)) for (const lang of ["en", "hinglish", "hi"]) for (const pid of Object.keys(PERSONAS)) {
+  const P = plan({ resume: R, role: "software", job: null, company: "", minutes: 45, style: "realistic", lang, persona: PERSONAS[pid] });
+  const allow = allowedNames({ resume: R });
+  for (const q of P.questions) {
+    const bad = unknownNames(q.q, allow);
+    ok(!bad.length, `${f}/${lang}/${pid}: "${q.q.slice(0, 70)}"`, bad);
+    if (q.about) ok(R.projects.some((p) => p.name === q.about) || allow.names.some((a) => a === q.about), `${f}: "about" is real`, q.about);
+    ok(!/csv (project|wala)|csv प्रोजेक्ट/i.test(q.q), `${f}: no CSV project`, q.q);
+  }
+  if (f === "no-title.txt" && lang === "en" && pid === "rohan") ok(P.questions.some((q) => q.pq === "unnamed"), "unnamed project: asks for its name", P.questions.map((q) => q.q));
+}
+
+// ---------- 6. AI output that invents a project is rejected ----------
+section("AI validator");
+const allowA = allowedNames({ resume: resumes["tech-words.txt"] });
+ok(unknownNames("Tell me about your CSV project.", allowA).includes("CSV"), "rules check: 'your CSV project' flagged", unknownNames("Tell me about your CSV project.", allowA));
+ok(unknownNames("Tell me about the CSV Export project.", allowA).length === 1, "'CSV Export' (a rejected title) isn't a name", unknownNames("Tell me about the CSV Export project.", allowA));
+ok(unknownNames("How did the CSV project go?", { ...allowA, said: ["I exported CSV files every week"] }).length === 1, "person said 'CSV', not a CSV project: still flagged");
+ok(unknownNames("How did the CSV project go?", { ...allowA, said: ["my CSV project was a small exporter"] }).length === 0, "person called it 'my CSV project': allowed");
+ok(unknownNames("Tell me about your final year project, or any web app you built.", allowA).length === 0, "plain descriptions pass");
+ok(unknownNames("In your Sales Pulse project, how did you clean the data?", allowA).length === 0, "real project passes");
+ok(unknownNames("Aapke Inventory Optimizer project mein kya kiya?", allowA).length === 1, "Hinglish invented project flagged", unknownNames("Aapke Inventory Optimizer project mein kya kiya?", allowA));
+ok(unknownNames("What was the hardest part of the project?", allowA).length === 0, "generic 'the project' passes");
+const brain = new Brain(); brain.tier = 2; brain.forget();
+const thread = newThread({ q: "Tell me about Sales Pulse.", kind: "resume", about: "Sales Pulse" }, 0);
+brain.ask = async () => JSON.stringify({ intent: "answer", verdict: "probe", reason: "vague", followup: "You cleaned the rows; how did your CSV Exporter project handle bad rows?" });
+const r1 = await brain.turn(thread, "I cleaned the rows and built the model in Excel for the stores", { lang: "en", asked: new Set(), allowed: allowA });
+ok(r1 === null, "fake AI reply inventing a project is rejected", r1);
+brain.ask = async () => JSON.stringify({ intent: "answer", verdict: "probe", reason: "vague", followup: "You said you cleaned the rows. How did you find the bad ones?" });
+const r2 = await brain.turn(thread, "I cleaned the rows and built the model in Excel for the stores", { lang: "en", asked: new Set(), allowed: allowA });
+ok(r2 && r2.followup.includes("cleaned the rows"), "a grounded AI follow-up is accepted", r2);
+brain.ask = async () => "Sure! Here's a question: how did you do it?";
+ok((await brain.turn(thread, "something", { lang: "en", asked: new Set(), allowed: allowA })) === null, "non-JSON AI reply falls back to rules");
+brain.ask = async () => JSON.stringify({ intent: "clarify", verdict: "probe", followup: "" });
+ok((await brain.turn(thread, "what do you mean", { lang: "en", asked: new Set(), allowed: allowA })).intent === "clarify", "AI intent classification accepted when valid");
+brain.ask = async () => JSON.stringify({ intent: "answer", verdict: "probe", followup: "Aap kaise karte?" });
+ok((await brain.turn(thread, "I cleaned rows", { lang: "hi", asked: new Set(), allowed: allowA })) === null, "AI follow-up in the wrong script is rejected");
+
+// ---------- 7. cross-questioning ----------
+section("cross-questions");
+const R0 = resumes["stack-styles.txt"];
+function run(q, answers, o = {}) {
+  const th = newThread(q, 0), asked = new Set([norm(q.q)]), log = [];
+  for (const a of answers) {
+    th.turns.push({ q: q.q, a });
+    const d = next(th, a, { lang: o.lang || "en", style: o.style || "realistic", persona: PERSONAS[o.persona || "rohan"], resume: o.resume || R0, asked, timeLeft: 1200, threadSecs: 60, otherProjects: o.others || [] });
+    log.push(d);
+    if (d.action === "probe") { th.types.add(d.type); th.depth++; asked.add(norm(d.text)); }
+    if (d.action === "hint") th.hinted = true;
+    if (d.action === "move_on") break;
+  }
+  return log;
+}
+const qP = { q: "Tell me about QuickBite.", kind: "resume", project: true, about: "QuickBite", keys: ["React", "Node.js"] };
+const vague = ["I worked on QuickBite, it was a food ordering app for our college and we used React and Node.js for it, and overall it went pretty well I think, people liked it",
+  "We split the work between us, the team did most of the backend while I helped with some of the screens and also some testing of the app before the demo day",
+  "I built the checkout flow myself. I chose Razorpay because its test mode was free and the SDK was simple. Orders went from 20 to 140 a week after launch, and the payment failure rate dropped from 9% to 2% because I added retries."];
+const L1 = run(qP, vague);
+ok(L1.filter((d) => d.action === "probe").length >= 2, "vague → several follow-ups", L1.map((d) => d.action + ":" + (d.type || d.why)));
+ok(L1[L1.length - 1].action === "move_on", "good answer → move on", L1.map((d) => d.action));
+const strong = ["On QuickBite I built the order service in Node.js myself. I picked MongoDB over Postgres because menus changed shape per restaurant, which meant no migrations each week. I added a Redis cache for menus, so p50 latency dropped from 300 ms to 90 ms, and we handled 1,200 orders on launch day without errors."];
+const L2 = run(qP, strong.concat(["I measured it with the logs from the load balancer over a week, comparing before and after, because averages hid the spikes."]));
+ok(L2.filter((d) => d.action === "probe").length <= 1, "strong → 0–1 follow-ups", L2.map((d) => d.action + ":" + (d.type || d.why)));
+// every follow-up uses something the person said
+for (const L of [L1, L2]) for (const d of L) if (d.action === "probe") {
+  const said = vague.concat(strong, ["I measured it with the logs from the load balancer over a week, comparing before and after, because averages hid the spikes."]).join(" ").toLowerCase();
+  const x = (d.text.match(/"([^"]+)"/) || d.text.match(/(?:said|mentioned) ([^.?]+)/) || [])[1];
+  ok(!x || said.includes(x.replace(/…$/, "").toLowerCase().slice(0, 18)) || d.type === "tech", "follow-up quotes the person", d.text);
+}
+// weak twice → hint → move on
+const L3 = run({ q: "Tell me about a time you handled conflict.", kind: "behavioural" }, ["it was fine", "nothing much really", "not much"], { persona: "meera" });
+ok(L3.map((d) => d.action).join(",") === "probe,hint,move_on", "two weak answers → hint → move on", L3.map((d) => d.action));
+// contradiction with the resume → polite probe
+const R1 = parse(readText("Asha\n\nPROJECTS\nShopLite | React, Node.js\n• Served 500 users in the first month\n• Built the cart and checkout\n"));
+R1.projects = extractProjects(R1);
+const L4 = run({ q: "Tell me about ShopLite.", kind: "resume", project: true, about: "ShopLite" }, ["ShopLite was my app; I built the cart myself and we had 5000 users in the first month after I fixed the checkout because it kept failing"], { resume: R1 });
+ok(L4[0].type === "mismatch" && /500 users/.test(L4[0].text) && /5000 users/.test(L4[0].text), "contradiction → polite mismatch probe", L4[0]);
+// nothing repeated within a thread
+const L5 = run(qP, Array(10).fill("I did some work on it with the team and it was okay I guess, we used React"));
+const texts = L5.filter((d) => d.text).map((d) => norm(d.text));
+ok(new Set(texts).size === texts.length, "no follow-up repeats", texts);
+ok(L5[L5.length - 1].action === "move_on", "endless vague answers still end", L5.map((d) => d.action));
+// other languages follow up in their own language
+const L6 = run(qP, ["Maine QuickBite mein checkout banaya tha aur humne React use kiya, 300 orders aaye pehle hafte mein"], { lang: "hinglish" });
+ok(L6[0].action === "probe" && langOf(L6[0].text) !== "hi", "Hinglish follow-up stays in Roman script", L6[0].text);
+const L7 = run(qP, ["मैंने क्विकबाइट में चेकआउट बनाया था और 300 ऑर्डर आए पहले हफ़्ते में"], { lang: "hi" });
+ok(L7[0].action === "probe" && /[\u0900-\u097F]/.test(L7[0].text), "Hindi follow-up in Devanagari", L7[0].text);
+ok(rephrase(qP, "en") !== qP.q && /for example/i.test(rephrase(qP, "en")), "a rephrase is simpler, with an example");
+
+// ---------- 8. when an answer ends ----------
+section("turn-taking");
+ok(silenceNeeded("yes, I have") <= 2500, "short complete answer ends fast", silenceNeeded("yes, I have"));
+ok(silenceNeeded("so") === Infinity || silenceNeeded("so…") >= 6000, "'so…' waits longer", silenceNeeded("so…"));
+ok(silenceNeeded("I worked on the payments team and") >= 6000, "trailing 'and' waits longer", silenceNeeded("I worked on the payments team and"));
+ok(silenceNeeded("matlab maine socha ki") >= 6000, "Hinglish unfinished waits", silenceNeeded("matlab maine socha ki"));
+ok(silenceNeeded("मैंने यह प्रोजेक्ट बनाया और") >= 6000, "Hindi unfinished waits", silenceNeeded("मैंने यह प्रोजेक्ट बनाया और"));
+const long = "I built the checkout flow myself, chose Razorpay for its free test mode, and after launch orders went from twenty to one hundred and forty a week while failures dropped from nine to two percent thanks to retries and better error messages for users on slow networks in smaller towns.";
+ok(silenceNeeded(long) <= 2500, "long finished answer ends in about 2.3 s", silenceNeeded(long));
+ok(silenceNeeded("hmm let me think for a second") >= 10000, "'let me think' extends the wait", silenceNeeded("hmm let me think for a second"));
+
+// ---------- 9. buckets ----------
+section("buckets");
+const J = (title, company, text) => ({ title, company, text, board: "text" });
+const jobs = [
+  J("Backend Engineer", "Acme", "Requirements:\n- 2+ years with Go or Python\n- Strong SQL and PostgreSQL\n- Docker\n- Design and build APIs\nNice to have:\n- Kubernetes\n- Kafka"),
+  J("Software Engineer, Backend", "Beta", "What you need: Go, SQL, Docker, Kubernetes, AWS. You will build APIs and own code reviews. Kafka is a plus."),
+  J("Backend Developer", "Gamma", "Must have: Python, Django, SQL, PostgreSQL, Redis. Build backend services. Write tests."),
+  J("SDE 1 Backend", "Delta", "Skills: Go, SQL, Kubernetes, Docker. Build microservices, on-call rotation. Fresher friendly, 0-2 years.")
+];
+const prof = profile(jobs);
+const cnt = (k) => (prof.skills.find((s) => s.key === k) || {}).count || 0;
+ok(prof.n === 4, "4 jobs", prof.n);
+ok(cnt("SQL") === 4, "SQL in 4 of 4", cnt("SQL"));
+ok(cnt("Go") === 3, "Go in 3 of 4", cnt("Go"));
+ok(cnt("Docker") === 3, "Docker in 3 of 4", cnt("Docker"));
+ok(cnt("Kubernetes") === 3, "Kubernetes in 3 of 4", cnt("Kubernetes"));
+ok(cnt("PostgreSQL") === 2, "PostgreSQL in 2 of 4", cnt("PostgreSQL"));
+const k8s = prof.skills.find((s) => s.key === "Kubernetes"), kafka = prof.skills.find((s) => s.key === "Kafka");
+ok(k8s && k8s.nice === 1 && k8s.must === 2, "Kubernetes: nice-to-have in 1, must in 2", k8s);
+ok(kafka && kafka.nice === 2 && !kafka.mustHave, "Kafka is a nice-to-have", kafka);
+ok(prof.duties[0] && prof.duties[0].key === "apis", "top duty: APIs", prof.duties.map((d) => d.key + ":" + d.count));
+const RB = parse(readText("Neha\n\nSKILLS\nGo, SQL, Docker, Python\n\nPROJECTS\nPaySplit | Go, PostgreSQL, Docker\n• Built a Go API that splits bills for 800 students\n• Cut response time from 400 ms to 90 ms\n"));
+RB.projects = extractProjects(RB);
+const m = match(prof, RB);
+const st = (k) => (m.find((x) => x.key === k) || {}).status;
+ok(st("SQL") === "listed" || st("SQL") === "shown", "SQL is on the resume", st("SQL"));
+ok(st("Go") === "shown" && m.find((x) => x.key === "Go").project === "PaySplit", "Go shown in PaySplit", m.find((x) => x.key === "Go"));
+ok(st("Kubernetes") === "near", "Kubernetes: a gap, but Docker is near", m.find((x) => x.key === "Kubernetes"));
+const sum = summary(prof, m, "en", true);
+ok(sum.some((l) => /3 of 4 jobs ask for Go; your resume shows it in PaySplit/.test(l)), "summary names counts and the project", sum);
+const bq = bucketQs(prof, m, RB, "en");
+ok(bq.some((q) => /Go/.test(q.q) && /PaySplit/.test(q.q)), "a strength is probed through the real project", bq.map((q) => q.q));
+ok(bq.some((q) => /Kubernetes/.test(q.q)), "the top gap is asked", bq.map((q) => q.q));
+ok(bq.every((q) => !unknownNames(q.q, allowedNames({ resume: RB })).length), "bucket questions cite only real things", bq.map((q) => q.q));
+const bq0 = bucketQs(prof, match(prof, null), null, "hi");
+ok(bq0.length >= 2 && bq0.every((q) => /[\u0900-\u097F]/.test(q.q)), "no resume, Hindi: questions from the profile alone", bq0.map((q) => q.q));
+const one = profile([jobs[0]]);
+ok(one.n === 1 && one.skills.length >= 4, "a single job is a bucket of one", one.skills.map((s) => s.key));
+
+// ---------- 10. regressions found in the transcripts ----------
+section("regressions");
+ok(correct("In QuickBite I built the checkout", ["QuickBite"]) === "In QuickBite I built the checkout", "a project name doesn't swallow 'I'", correct("In QuickBite I built the checkout", ["QuickBite"]));
+const { claims } = await import("../js/convo.js");
+ok(claims("I built a dashboard for 40 agents").includes("40 agents"), "a claim keeps its noun", claims("I built a dashboard for 40 agents"));
+ok(claims("failed payments dropped from 9 percent to 2 percent").some((c) => /from 9 percent to 2 percent/.test(c)), "a range claim is kept whole", claims("failed payments dropped from 9 percent to 2 percent"));
+ok(claims("I joined in 2023 and had 3 interviews").length === 0 || !claims("I joined in 2023").length, "years and lone digits aren't claims", claims("I joined in 2023 and had 3 interviews"));
+const { hasQuestion } = await import("../js/lang.js");
+ok(!hasQuestion("मैंने रेज़रपे इसलिए चुना क्योंकि उसका टेस्ट मोड मुफ़्त था"), "'क्योंकि' isn't a question");
+ok(hasQuestion("टीम कितनी बड़ी है?") && hasQuestion("आप क्यों पूछ रहे हैं"), "Hindi questions are questions");
+
+ok(claims("a React dashboard for 40 support agents, and").includes("40 support agents"), "two-word claim noun", claims("a React dashboard for 40 support agents, and"));
+for (const q of ["What does a typical week look like for the team?", "How big is the team?", "Team mein ek normal hafta kaisa hota hai?", "टीम का एक आम हफ़्ता कैसा होता है?"]) ok(intentOf(q) === "question_to_interviewer", "asked back: " + q, intentOf(q));
+ok(intentOf("I led the team that built the onboarding flow for our product") === "answer", "a statement about a team is an answer");
+
+// ---------- 11. voices: what each browser gets ----------
+section("voices");
+const V = (name, lang, localService = false) => ({ name, lang, localService });
+const EDGE = [V("Microsoft Neerja Online (Natural) - English (India)", "en-IN"), V("Microsoft Prabhat Online (Natural) - English (India)", "en-IN"), V("Microsoft Swara Online (Natural) - Hindi (India)", "hi-IN"), V("Microsoft Madhur Online (Natural) - Hindi (India)", "hi-IN"), V("Microsoft Heera - English (India)", "en-IN", true), V("Microsoft Aria Online (Natural) - English (United States)", "en-US"), V("Microsoft Zira - English (United States)", "en-US", true)];
+const CHROME = [V("Google US English", "en-US"), V("Google UK English Female", "en-GB"), V("Google हिन्दी", "hi-IN"), V("Microsoft Heera - English (India)", "en-IN", true), V("Microsoft Zira - English (United States)", "en-US", true), V("Microsoft David - English (United States)", "en-US", true)];
+const NONE = [V("Microsoft Zira - English (United States)", "en-US", true)];
+const top = (l, o) => (rankVoices(l, o)[0] || {}).name || "";
+ok(/Neerja/.test(top(EDGE, { lang: "en-IN", gender: "f" })), "Edge, Meera (en): Neerja Natural", top(EDGE, { lang: "en-IN", gender: "f" }));
+ok(/Prabhat/.test(top(EDGE, { lang: "en-IN", gender: "m" })), "Edge, Rohan (en): Prabhat Natural", top(EDGE, { lang: "en-IN", gender: "m" }));
+ok(/Swara/.test(top(EDGE, { lang: "hi-IN", gender: "f" })), "Edge, Hindi female: Swara Natural", top(EDGE, { lang: "hi-IN", gender: "f" }));
+ok(/Madhur/.test(top(EDGE, { lang: "hi-IN", gender: "m" })), "Edge, Hindi male: Madhur Natural", top(EDGE, { lang: "hi-IN", gender: "m" }));
+ok(!wantEdge(EDGE, "en-IN"), "Edge: no 'open in Edge' hint");
+ok(/Heera/.test(top(CHROME, { lang: "en-IN", gender: "f" })), "Chrome on Windows, en-IN: Heera (local Indian)", top(CHROME, { lang: "en-IN", gender: "f" }));
+ok(/Google हिन्दी/.test(top(CHROME, { lang: "hi-IN", gender: "m" })), "Chrome, Hindi: Google हिन्दी", top(CHROME, { lang: "hi-IN", gender: "m" }));
+ok(wantEdge(CHROME, "en-IN"), "Chrome: shows the 'open in Edge' hint");
+ok(/Zira/.test(top(NONE, { lang: "en-IN" })), "no Indian voice: falls back to any English voice", top(NONE, { lang: "en-IN" }));
+ok(top(NONE, { lang: "hi-IN" }) === "", "no Hindi voice: none picked (text shown instead)", top(NONE, { lang: "hi-IN" }));
+ok(speakable("That’s **great**: see https://x.com/a → 30% & more…") === "That's great: see, 30 percent and more,", "speakable strips symbols and links", speakable("That’s **great**: see https://x.com/a → 30% & more…"));
+ok(speakable("40% तक", "hi") === "40 प्रतिशत तक", "speakable in Hindi", speakable("40% तक", "hi"));
+
+window.results = out;

@@ -1,0 +1,53 @@
+\documentclass[letterpaper,11pt]{article}
+\usepackage{latexsym}
+\usepackage[empty]{fullpage}
+\usepackage{titlesec}
+\usepackage[usenames,dvipsnames]{color}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{tabularx}
+\pdfgentounicode=1
+\addtolength{\oddsidemargin}{-0.5in}\addtolength{\evensidemargin}{-0.5in}\addtolength{\textwidth}{1in}\addtolength{\topmargin}{-.5in}\addtolength{\textheight}{1.0in}
+\titleformat{\section}{\vspace{-4pt}\scshape\raggedright\large}{}{0em}{}[\color{black}\titlerule \vspace{-5pt}]
+\newcommand{\resumeItem}[1]{\item\small{#1 \vspace{-2pt}}}
+\newcommand{\resumeSubheading}[4]{\vspace{-2pt}\item\begin{tabular*}{0.97\textwidth}[t]{l@{\extracolsep{\fill}}r}\textbf{#1} & #2 \\ \textit{\small#3} & \textit{\small #4} \\\end{tabular*}\vspace{-7pt}}
+\newcommand{\resumeProjectHeading}[2]{\item\begin{tabular*}{0.97\textwidth}{l@{\extracolsep{\fill}}r}\small#1 & #2 \\\end{tabular*}\vspace{-7pt}}
+\renewcommand\labelitemii{$\vcenter{\hbox{\tiny$\bullet$}}$}
+\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0.15in, label={}]}
+\newcommand{\resumeSubHeadingListEnd}{\end{itemize}}
+\newcommand{\resumeItemListStart}{\begin{itemize}}
+\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{-5pt}}
+\begin{document}
+\begin{center}
+\textbf{\Huge \scshape Kavya Reddy} \\ \vspace{1pt}
+\small +91 90000 11111 $|$ kavya@example.com $|$ github.com/kavyar
+\end{center}
+\section{Education}
+\resumeSubHeadingListStart
+\resumeSubheading{IIIT Hyderabad}{Hyderabad, India}{B.Tech in Computer Science}{Aug. 2021 -- May 2025}
+\resumeSubHeadingListEnd
+\section{Experience}
+\resumeSubHeadingListStart
+\resumeSubheading{Software Engineering Intern}{May 2024 -- July 2024}{Razorpay}{Bengaluru}
+\resumeItemListStart
+\resumeItem{Cut settlement report time from 40 minutes to 6 minutes by moving the job to Go workers}
+\resumeItem{Wrote integration tests for the refunds service in Go and PostgreSQL}
+\resumeItemListEnd
+\resumeSubHeadingListEnd
+\section{Projects}
+\resumeSubHeadingListStart
+\resumeProjectHeading{\textbf{Ledgerly} $|$ \emph{Go, React, PostgreSQL, Docker}}{June 2024 -- Present}
+\resumeItemListStart
+\resumeItem{Expense splitting app for hostel groups, used by 1,200 students across 3 colleges}
+\resumeItem{Built the settlement engine in Go; p95 API latency under 120 ms}
+\resumeItemListEnd
+\resumeProjectHeading{\textbf{TrailMap} $|$ \emph{Python, Flask, Leaflet}}{Jan 2023 -- Apr 2023}
+\resumeItemListStart
+\resumeItem{Offline trekking maps for the Western Ghats with 300+ routes}
+\resumeItemListEnd
+\resumeSubHeadingListEnd
+\section{Technical Skills}
+\begin{itemize}[leftmargin=0.15in, label={}]
+\small{\item{\textbf{Languages}{: Go, Python, JavaScript, SQL} \\ \textbf{Tools}{: Docker, Git, Linux}}}
+\end{itemize}
+\end{document}

@@ -1,52 +1,103 @@
 // Voice in the browser: speech recognition for your answers, speech synthesis
-// for Pip, and a microphone level for Pip to react to. Nothing is recorded.
+// for the interviewer, and a microphone level to react to. Nothing is recorded.
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 export const canListen = !!SR;
 export const canSpeak = "speechSynthesis" in window;
 
-// ---------- Pip's voice ----------
+// ---------- the interviewer's voice ----------
 let voices = [];
 export function loadVoices() {
   return new Promise((res) => {
     if (!canSpeak) return res([]);
-    const got = () => { voices = speechSynthesis.getVoices().filter((v) => /^en(-|_|$)/i.test(v.lang)); return voices; };
+    const got = () => { voices = speechSynthesis.getVoices().filter((v) => /^(en|hi)(-|_|$)/i.test(v.lang)); return voices; };
     if (got().length) return res(voices);
     speechSynthesis.addEventListener("voiceschanged", () => res(got()), { once: true });
     setTimeout(() => res(got()), 1500);
   });
 }
-// natural-sounding voices first
-export function rankVoices(list) {
-  // voices on this device first: online voices send the text to Google or Microsoft
-  const score = (v) => (v.localService !== false ? 20 : 0) + (/natural|neural|online/i.test(v.name) ? 4 : 0) + (/google/i.test(v.name) ? 3 : 0) + (/samantha|daniel|karen|moira|serena|aria|jenny|guy|libby|sonia/i.test(v.name) ? 2 : 0) + (/en-(in|gb|us)/i.test(v.lang) ? 1 : 0) - (/compact|espeak/i.test(v.name) ? 5 : 0);
-  return list.slice().sort((a, b) => score(b) - score(a));
+export const allVoices = () => voices;
+const FEMALE = /neerja|swara|heera|kalpana|aditi|raveena|veena|priya|lekha|kajal|aarohi|ananya|vani|shruti|zira|aria|jenny|sonia|libby|samantha|karen|moira|serena|tessa|fiona|victoria|susan|hazel|catherine|natasha|clara|emma|michelle|ava|allison|female|google हिन्दी/i;
+const MALE = /prabhat|madhur|ravi|hemant|rishi|kunal|rahul|aarav|david|mark|guy|ryan|daniel|george|james|thomas|alex|fred|aaron|arthur|oliver|\bmale\b/i;
+export const genderOf = (v) => (FEMALE.test(v.name) ? "f" : MALE.test(v.name) ? "m" : "");
+export const isNatural = (v) => /natural|neural/i.test(v.name);
+const norm = (l) => (l || "").toLowerCase().replace("_", "-");
+// best first for a language (en-IN or hi-IN) and gender: natural Indian
+// voices, then other Indian voices, then the rest of that language
+export function rankVoices(list, { lang = "en-IN", gender = "" } = {}) {
+  const want = norm(lang), base = want.split("-")[0];
+  const score = (v) => {
+    const l = norm(v.lang);
+    if (!l.startsWith(base)) return -1e9;
+    let s = l === want ? 100 : 30;
+    if (isNatural(v)) s += 60;
+    if (/google/i.test(v.name)) s += 12;
+    if (v.localService !== false) s += 4;
+    const g = genderOf(v);
+    if (gender && g) s += g === gender ? 25 : -25;
+    if (/compact|espeak/i.test(v.name)) s -= 80;
+    return s;
+  };
+  return list.filter((v) => score(v) > -1e8).sort((a, b) => score(b) - score(a));
 }
+// true when this browser has no natural voice for the language (Edge has them)
+export const wantEdge = (list, lang) => !list.some((v) => norm(v.lang) === norm(lang) && isNatural(v));
+export const isEdge = () => /\bEdg\//.test(navigator.userAgent);
+
+// what a voice should say: no symbols, markdown or links
+export function speakable(t, lang = "en") {
+  const hi = lang === "hi";
+  return (t || "")
+    .replace(/https?:\/\/\S+|www\.\S+/g, "")
+    .replace(/(\w)[’‘](\w)/g, "$1'$2")
+    .replace(/(\d)\s*%/g, hi ? "$1 प्रतिशत" : "$1 percent")
+    .replace(/\s&\s/g, hi ? " और " : " and ")
+    .replace(/([A-Za-z])\/([A-Za-z])/g, "$1 or $2")
+    .replace(/[…]+|\.{3,}/g, ", ")
+    .replace(/\s*[→–—]\s*/g, ", ")
+    .replace(/["“”‘’*_#`~>|[\]{}<>^=+\\]/g, " ")
+    .replace(/\s+([,.!?।:;])/g, "$1")
+    .replace(/,\s*,/g, ",")
+    .replace(/\s+/g, " ").trim();
+}
+
 let speaking = false, stopSpeak = null;
 export const isSpeaking = () => speaking;
-// speaks sentence by sentence (long utterances get cut off in Chrome); resolves when done or stopped
-export function speak(text, { voiceName, rate = 1, onStart, onEnd } = {}) {
-  if (!canSpeak || !text) { onEnd && onEnd(); return Promise.resolve(); }
+const jitter = (a, b) => a + Math.random() * (b - a);
+// speaks sentence by sentence with short pauses and a little variation, so it
+// sounds less like a machine; resolves when done or stopped
+export function speak(text, { voiceName, lang = "en", rate = 1, onStart, onEnd, onWord } = {}) {
+  const clean = speakable(text, lang);
+  if (!canSpeak || !clean) { onEnd && onEnd(); return Promise.resolve(); }
   cancelSpeech();
-  const parts = text.match(/[^.!?]+[.!?]+["']?|\S[^.!?]*$/g) || [text];
-  const voice = voices.find((v) => v.name === voiceName) || rankVoices(voices)[0];
+  const parts = clean.match(/[^.!?।]+[.!?।]+|\S[^.!?।]*$/g) || [clean];
+  const voice = voices.find((v) => v.name === voiceName) || rankVoices(voices, { lang: lang === "hi" ? "hi-IN" : "en-IN" })[0];
   speaking = true; onStart && onStart();
   return new Promise((resolve) => {
-    let i = 0, done = false, guard = null;
-    const finish = () => { if (done) return; done = true; clearTimeout(guard); speaking = false; stopSpeak = null; onEnd && onEnd(); resolve(); };
+    let i = 0, done = false, guard = null, gap = null;
+    const finish = () => { if (done) return; done = true; clearTimeout(guard); clearTimeout(gap); speaking = false; stopSpeak = null; onEnd && onEnd(); resolve(); };
     stopSpeak = () => { speechSynthesis.cancel(); finish(); };
-    const next = () => {
+    let current = null;
+    const next = (u) => {
+      if (u && u !== current) return; // a late event from an earlier sentence
       clearTimeout(guard);
       if (done) return;
       if (i >= parts.length) return finish();
-      const u = new SpeechSynthesisUtterance(parts[i++].trim());
-      if (voice) { u.voice = voice; u.lang = voice.lang; }
-      u.rate = rate;
-      u.onend = next;
-      u.onerror = next;
-      // some browsers never fire "end": move on after the time the words should take
-      guard = setTimeout(next, 2500 + u.text.split(/\s+/).length * 600 / rate);
-      speechSynthesis.speak(u);
+      const go = () => {
+        if (done) return;
+        const s = new SpeechSynthesisUtterance(parts[i++].trim());
+        current = s;
+        if (voice) { s.voice = voice; s.lang = voice.lang; } else s.lang = lang === "hi" ? "hi-IN" : "en-IN";
+        s.rate = rate * jitter(0.95, 1.03);
+        s.pitch = jitter(0.97, 1.03);
+        s.onend = () => next(s);
+        s.onerror = () => next(s);
+        s.onboundary = (e) => { if (!e.name || e.name === "word") onWord && onWord(); };
+        // some browsers never fire "end": move on after the time the words should take
+        guard = setTimeout(() => next(s), 2500 + s.text.split(/\s+/).length * 600 / rate);
+        speechSynthesis.speak(s);
+      };
+      if (i === 0) go(); else gap = setTimeout(go, jitter(160, 340));
     };
     next();
   });
@@ -86,12 +137,89 @@ export function closeMic() {
   if (ctx) { ctx.close().catch(() => {}); ctx = null; }
 }
 
+// ---------- fixing words speech recognition often mishears ----------
+const FIXES = [
+  [/\bgo ?lang\b/gi, "Go"], [/\breact ?(js|dot js)\b/gi, "React"], [/\bnode ?(js|dot js)\b/gi, "Node.js"], [/\bnext ?(js|dot js)\b/gi, "Next.js"], [/\bview ?js\b|\bvue ?js\b/gi, "Vue"],
+  [/\bkuber ?net(e)?s\b|\bkuber net is\b|\bcuber ?netes\b|\bkubernetis\b/gi, "Kubernetes"], [/\bmy ?sequel\b|\bmy s q l\b/gi, "MySQL"], [/\bpost ?gres(s)?(?: ?(sql|sequel|s q l))?\b|\bpost ?gray ?sql\b/gi, "PostgreSQL"],
+  [/\bno ?sequel\b|\bno s q l\b/gi, "NoSQL"], [/\bs q l\b|\bsequel(?= (query|queries|database|server|injection))/gi, "SQL"], [/\bjava ?script\b/gi, "JavaScript"], [/\btype ?script\b/gi, "TypeScript"],
+  [/\ba\.? w\.? s\.?\b/gi, "AWS"], [/\bg\.? c\.? p\.?\b/gi, "GCP"], [/\bdot ?net\b/gi, ".NET"], [/\b(c|see) ?plus ?plus\b/gi, "C++"], [/\bc ?sharp\b/gi, "C#"],
+  [/\bfast ?a\.? ?p\.? ?i\b/gi, "FastAPI"], [/\bmongo ?d\.? ?b\b/gi, "MongoDB"], [/\bgraph ?q\.? ?l\b/gi, "GraphQL"], [/\b(py|pie) ?torch\b/gi, "PyTorch"], [/\btensor ?flow\b/gi, "TensorFlow"],
+  [/\bsci ?kit ?learn\b|\bsky ?kit ?learn\b/gi, "scikit-learn"], [/\bfire ?base\b/gi, "Firebase"], [/\bsupa ?base\b/gi, "Supabase"], [/\bweb ?sockets?\b/gi, "WebSockets"], [/\bgit ?hub\b/gi, "GitHub"],
+  [/\bc\.? ?i\.? ?\/? ?c\.? ?d\b/gi, "CI/CD"], [/\bnum ?pie\b|\bnum ?py\b/gi, "NumPy"], [/\bpower ?b\.? ?i\b/gi, "Power BI"], [/\bterra ?form\b/gi, "Terraform"], [/\bcafe ?ka\b|\bkafka\b/gi, "Kafka"],
+  [/\bjango\b/gi, "Django"], [/\bspring ?boot\b/gi, "Spring Boot"], [/\bl\.? ?l\.? ?m(s)?\b/gi, "LLM$1"], [/\bjason(?= (file|data|response|format|object|api|payload))/gi, "JSON"], [/\brest ?a\.? ?p\.? ?i(s)?\b/gi, "REST API$1"],
+  [/\bopen ?c\.? ?v\b/gi, "OpenCV"], [/\blang ?chain\b/gi, "LangChain"], [/\belastic ?search\b/gi, "Elasticsearch"], [/\bredis\b|\bre-?dis\b/gi, "Redis"], [/\bdocker\b/gi, "Docker"]
+];
+const squash = (s) => s.toLowerCase().replace(/[^a-z0-9\u0900-\u097F]/g, "");
+function lev(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+// fixes a final piece of text: the dictionary, then the person's own terms
+// (project names, company, skills) when one to three heard words come close
+export function correct(text, terms = []) {
+  let t = text || "";
+  for (const [re, to] of FIXES) t = t.replace(re, to);
+  const own = terms.filter((x) => x && squash(x).length >= 5).map((x) => [x, squash(x)]);
+  if (!own.length) return t;
+  const w = t.split(/(\s+)/);
+  const out = [];
+  for (let i = 0; i < w.length; i++) {
+    if (/^\s+$/.test(w[i])) { out.push(w[i]); continue; }
+    let done = false;
+    for (let k = 3; k >= 1 && !done; k--) {
+      const idx = []; for (let j = i; j < w.length && idx.length < k; j++) if (!/^\s+$/.test(w[j])) idx.push(j);
+      if (idx.length < k) continue;
+      const raw = idx.map((j) => w[j]).join(" "), sq = squash(raw);
+      if (sq.length < 4) continue;
+      for (const [term, tsq] of own) {
+        if (sq === tsq && raw !== term && (k > 1 || raw.toLowerCase() === term.toLowerCase())) { out.push(raw.match(/^\W*/)[0] + term + raw.match(/\W*$/)[0]); i = idx[idx.length - 1]; done = true; break; }
+        if (sq !== tsq && tsq.length >= 6 && idx.every((j) => squash(w[j]).length >= 3) && lev(sq, tsq) <= (tsq.length >= 9 ? 2 : 1) && sq[0] === tsq[0]) { out.push(term + raw.match(/\W*$/)[0]); i = idx[idx.length - 1]; done = true; break; }
+      }
+    }
+    if (!done) out.push(w[i]);
+  }
+  return out.join("");
+}
+// among the recogniser's guesses, prefer one that has a term we expect
+export function bestAlt(alts, terms = []) {
+  if (!alts.length) return "";
+  const has = (s) => terms.filter((t) => t && new RegExp("(^|\\W)" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|\\W)", "i").test(s)).length;
+  let best = 0;
+  for (let i = 1; i < alts.length; i++) if (has(alts[i].transcript) > has(alts[best].transcript) && (alts[i].confidence || 0.5) >= (alts[0].confidence || 0.5) * 0.6) best = i;
+  return alts[best].transcript;
+}
+// joins text from a new recognition session to what came before, dropping
+// words heard twice around the restart
+export function joinNoDup(a, b) {
+  a = (a || "").trim(); b = (b || "").trim();
+  if (!a) return b; if (!b) return a;
+  const aw = a.split(/\s+/), bw = b.split(/\s+/), nrm = (x) => x.toLowerCase().replace(/[^\p{L}\p{M}\d]/gu, "");
+  for (let k = Math.min(8, aw.length, bw.length); k >= 2; k--) {
+    if (aw.slice(-k).map(nrm).join(" ") === bw.slice(0, k).map(nrm).join(" ")) return a + " " + bw.slice(k).join(" ");
+  }
+  return a + " " + b;
+}
+
 // ---------- listening ----------
-// keeps one answer's text; restarts when the browser stops on its own
+// on-device recognition (Chrome 139+): private, works offline once installed
+export async function localStatus(lang) {
+  try { if (SR && SR.available) return await SR.available({ langs: [lang], processLocally: true }); } catch (e) {}
+  return "unsupported";
+}
+export async function installLocal(lang) { try { return SR && SR.install ? await SR.install({ langs: [lang], processLocally: true }) : false; } catch (e) { return false; } }
+export const canBias = () => !!(SR && "phrases" in SR.prototype && window.SpeechRecognitionPhrase);
+
+// one answer's text: restarts when the browser stops on its own (about every
+// minute in Chrome, or after a silence or a network blip) and keeps every word
 export class Listener {
-  constructor({ lang = "en-IN", onText, onError, onState }) {
+  constructor({ lang = "en-IN", onText, onError, onState, terms = [], local = false }) {
     this.lang = lang; this.onText = onText; this.onError = onError; this.onState = onState || (() => {});
-    this.final = ""; this.interim = ""; this.on = false; this.rec = null; this.first = 0; this.last = 0; this.fails = 0; this.prior = 0;
+    this.terms = terms; this.local = local;
+    this.committed = ""; this.session = ""; this.interim = ""; this.on = false; this.rec = null;
+    this.first = 0; this.last = 0; this.prior = 0; this.fails = 0; this.restarts = 0; this.heard = 0;
   }
   start() {
     if (!SR) return false;
@@ -101,45 +229,63 @@ export class Listener {
   }
   _open() {
     const r = new SR();
-    r.lang = this.lang; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+    r.lang = this.lang; r.continuous = true; r.interimResults = true; r.maxAlternatives = 4;
+    if (canBias() && this.terms.length) { try { r.phrases = this.terms.slice(0, 60).map((t) => new SpeechRecognitionPhrase(t, 5)); } catch (e) {} }
+    if (this.local && "processLocally" in r) { try { r.processLocally = true; } catch (e) {} }
+    this.session = ""; this.interim = "";
     r.onresult = (e) => {
-      let interim = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const t = e.results[i][0].transcript;
-        if (e.results[i].isFinal) this.final = (this.final + " " + t).replace(/\s+/g, " ").trim();
-        else interim += t;
+      // the results list is complete for this session: rebuild instead of appending
+      let fin = "", interim = "";
+      for (let i = 0; i < e.results.length; i++) {
+        const res = e.results[i], alts = [];
+        for (let k = 0; k < res.length; k++) alts.push(res[k]);
+        if (res.isFinal) fin += " " + correct(bestAlt(alts, this.terms), this.terms);
+        else interim += " " + alts[0].transcript;
       }
-      this.interim = interim.trim();
+      this.session = fin.replace(/\s+/g, " ").trim();
+      this.interim = interim.replace(/\s+/g, " ").trim();
       const now = performance.now();
       if (!this.first) this.first = now;
-      this.last = now; this.fails = 0;
+      this.last = now; this.heard = now; this.fails = 0;
       this.onText(this.text(), !!this.interim);
     };
     r.onerror = (e) => {
-      if (e.error === "no-speech" || e.error === "aborted") return;
-      if (e.error === "not-allowed" || e.error === "service-not-allowed" || e.error === "audio-capture") { this.on = false; this.onError(e.error); return; }
+      const er = e.error;
+      if (er === "no-speech" || er === "aborted") return; // onend restarts
+      if (er === "not-allowed" || er === "service-not-allowed" || er === "audio-capture") { this.on = false; this.onError(er); return; }
+      if (er === "language-not-supported") {
+        if (!/^en-us$/i.test(this.lang) && /^en/i.test(this.lang)) { this.lang = "en-US"; return; }
+        this.on = false; this.onError(er); return;
+      }
+      if (er === "network" && this.local) { this.on = false; this.onError("network"); return; }
       this.fails++;
-      if (this.fails > 3) { this.on = false; this.onError(e.error); }
+      if (this.fails > 3) { this.on = false; this.onError(er || "unknown"); }
     };
     r.onend = () => {
-      // keep interim words that never became final
-      if (this.interim) { this.final = (this.final + " " + this.interim).trim(); this.interim = ""; }
+      // keep what this session heard, including words that never became final
+      this.committed = joinNoDup(this.committed, joinNoDup(this.session, this.interim));
+      this.session = ""; this.interim = "";
       if (this.rec !== r) return;
-      if (this.on) { setTimeout(() => { if (this.on && this.rec === r) this._open(); }, 250); }
-      else this.onState("stopped");
+      if (this.on) {
+        this.restarts++;
+        setTimeout(() => { if (this.on && this.rec === r) this._open(); }, 150);
+      } else this.onState("stopped");
     };
     this.rec = r;
-    try { r.start(); this.onState("listening"); } catch (e) { this.fails++; }
+    try { r.start(); this.onState("listening"); }
+    catch (e) { this.fails++; if (this.fails <= 3) setTimeout(() => { if (this.on && this.rec === r) this._open(); }, 400); }
   }
-  text() { return (this.final + " " + this.interim).replace(/\s+/g, " ").trim(); }
+  text() { return joinNoDup(this.committed, joinNoDup(this.session, this.interim)).replace(/\s+/g, " ").trim(); }
+  finalText() { return joinNoDup(this.committed, this.session).trim(); }
   // speaking time; prior carries time from before a repeated question
   spokeMs() { return this.prior + (this.first ? this.last - this.first : 0); }
   stop() {
     this.on = false;
     const r = this.rec; this.rec = null;
     if (r) { try { r.stop(); } catch (e) {} }
-    if (this.interim) { this.final = (this.final + " " + this.interim).trim(); this.interim = ""; }
-    return this.text();
+    this.committed = joinNoDup(this.committed, joinNoDup(this.session, this.interim));
+    this.session = ""; this.interim = "";
+    return this.committed.trim();
   }
-  reset() { this.final = ""; this.interim = ""; this.first = 0; this.last = 0; this.prior = 0; }
+  reset() { this.committed = ""; this.session = ""; this.interim = ""; this.first = 0; this.last = 0; this.prior = 0; }
 }

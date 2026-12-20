@@ -1,0 +1,11 @@
+Riya Sen
+Frontend Developer
+
+PROJECTS
+github.com/riyasen/expense-tracker
+- React and Firebase app to track shared flat expenses, 300 users
+https://github.com/riyasen/pomodoro-cli    2023
+- Go command-line timer with 450 GitHub stars
+
+SKILLS
+React, TypeScript, Firebase, Go
