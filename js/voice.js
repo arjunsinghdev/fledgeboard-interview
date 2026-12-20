@@ -18,7 +18,8 @@ export function loadVoices() {
 }
 // natural-sounding voices first
 export function rankVoices(list) {
-  const score = (v) => (/natural|neural|online/i.test(v.name) ? 4 : 0) + (/google/i.test(v.name) ? 3 : 0) + (/samantha|daniel|karen|moira|serena|aria|jenny|guy|libby|sonia/i.test(v.name) ? 2 : 0) + (/en-(in|gb|us)/i.test(v.lang) ? 1 : 0) - (/compact|espeak/i.test(v.name) ? 5 : 0);
+  // voices on this device first: online voices send the text to Google or Microsoft
+  const score = (v) => (v.localService !== false ? 20 : 0) + (/natural|neural|online/i.test(v.name) ? 4 : 0) + (/google/i.test(v.name) ? 3 : 0) + (/samantha|daniel|karen|moira|serena|aria|jenny|guy|libby|sonia/i.test(v.name) ? 2 : 0) + (/en-(in|gb|us)/i.test(v.lang) ? 1 : 0) - (/compact|espeak/i.test(v.name) ? 5 : 0);
   return list.slice().sort((a, b) => score(b) - score(a));
 }
 let speaking = false, stopSpeak = null;
@@ -90,7 +91,7 @@ export function closeMic() {
 export class Listener {
   constructor({ lang = "en-IN", onText, onError, onState }) {
     this.lang = lang; this.onText = onText; this.onError = onError; this.onState = onState || (() => {});
-    this.final = ""; this.interim = ""; this.on = false; this.rec = null; this.first = 0; this.last = 0; this.fails = 0;
+    this.final = ""; this.interim = ""; this.on = false; this.rec = null; this.first = 0; this.last = 0; this.fails = 0; this.prior = 0;
   }
   start() {
     if (!SR) return false;
@@ -131,7 +132,8 @@ export class Listener {
     try { r.start(); this.onState("listening"); } catch (e) { this.fails++; }
   }
   text() { return (this.final + " " + this.interim).replace(/\s+/g, " ").trim(); }
-  spokeMs() { return this.first ? this.last - this.first : 0; }
+  // speaking time; prior carries time from before a repeated question
+  spokeMs() { return this.prior + (this.first ? this.last - this.first : 0); }
   stop() {
     this.on = false;
     const r = this.rec; this.rec = null;
@@ -139,5 +141,5 @@ export class Listener {
     if (this.interim) { this.final = (this.final + " " + this.interim).trim(); this.interim = ""; }
     return this.text();
   }
-  reset() { this.final = ""; this.interim = ""; this.first = 0; this.last = 0; }
+  reset() { this.final = ""; this.interim = ""; this.first = 0; this.last = 0; this.prior = 0; }
 }

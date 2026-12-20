@@ -10,7 +10,7 @@
   <meta property="og:title" content="Fledgeboard Interview: practise interviews out loud, free">
   <meta property="og:description" content="Questions from your resume and the job, a live transcript, and feedback on every answer. No account. Runs in your browser.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/app.css?v=1">
+  <link rel="stylesheet" href="css/app.css?v=2">
   <script>try { var t = localStorage.getItem("fbi_theme"); if (t) document.documentElement.dataset.theme = JSON.parse(t); } catch (e) {}</script>
 </head>
 <body>
@@ -44,7 +44,7 @@
           <input type="file" id="file" accept=".pdf,.docx,.txt,.md,application/pdf" hidden>
           <span class="drop__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></span>
           <span class="drop__t"><b>Drop your resume here</b> or <u>choose a file</u></span>
-          <span class="drop__hint" id="drop-hint">PDF or Word, up to 5 MB. It never leaves this device.</span>
+          <span class="drop__hint" id="drop-hint">PDF or Word, up to 5 MB. It's read on this device, not uploaded.</span>
         </div>
         <div class="or"><span>or</span></div>
         <div class="start__alt">
@@ -169,7 +169,7 @@
           <textarea id="t-type" rows="4" placeholder="Type your answer. Ctrl + Enter to send."></textarea>
         </div>
         <div class="talk__ctl">
-          <button class="btn btn--big" type="button" id="t-done">Done answering</button>
+          <button class="btn btn--big" type="button" id="t-done" disabled>Done answering</button>
           <div class="talk__more">
             <button class="textbtn" type="button" id="t-repeat">Repeat question</button>
             <button class="textbtn" type="button" id="t-mode">Type instead</button>
@@ -209,9 +209,9 @@
   </main>
 
   <footer class="foot">
-    <p>Part of <a href="https://arjunsinghdev.github.io/fledgeboard/">Fledgeboard</a>, free job search straight from company career pages. Pip is software, not a person. Your resume, answers and reports stay on this device; this site has no server that stores them. To turn speech into text, your browser uses its own speech service (Chrome and Edge send the audio to Google or Microsoft for that), so type your answers if you'd rather not. Feedback is a practice aid, not a hiring score.</p>
+    <p>Part of <a href="https://arjunsinghdev.github.io/fledgeboard/">Fledgeboard</a>, free job search straight from company career pages. Pip is software, not a person. Your resume, answers and reports are kept on this device; this site has no server that stores them. Two things can go to your browser's speech service: your voice, when your browser turns it into text (Chrome and Edge send it to Google or Microsoft; type your answers to avoid that), and Pip's lines, which can quote your resume, if you pick a voice marked &ldquo;online&rdquo;. Voices on this device are listed first. Feedback is a practice aid, not a hiring score.</p>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script type="module" src="js/app.js?v=1"></script>
+  <script type="module" src="js/app.js?v=2"></script>
 </body>
 </html>

@@ -152,7 +152,7 @@ async function drawSetup() {
     $("role").addEventListener("change", drawPlan);
     const vs = rankVoices(await loadVoices()), sel = $("voice");
     if (!vs.length) { sel.hidden = true; $("voice-test").disabled = !canSpeak; }
-    vs.forEach((v) => { const o = el("option", null, `${v.name.replace(/^(Microsoft|Google)\s*/, "")} (${v.lang})`); o.value = v.name; sel.appendChild(o); });
+    vs.forEach((v) => { const o = el("option", null, `${v.name.replace(/^(Microsoft|Google)\s*/, "")} (${v.lang})${v.localService === false ? " · online: sends Pip's lines to " + (/google/i.test(v.name) ? "Google" : /microsoft/i.test(v.name) ? "Microsoft" : "a speech service") : ""}`); o.value = v.name; sel.appendChild(o); });
     if (st.voice && vs.some((v) => v.name === st.voice)) sel.value = st.voice; else if (vs[0]) st.voice = vs[0].name;
     sel.addEventListener("change", () => { st.voice = sel.value; store.setPref("voice", st.voice); });
     $("voice-test").addEventListener("click", () => {
@@ -212,7 +212,7 @@ function holdButton(btn, go) {
     tick();
   });
   ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => btn.addEventListener(ev, () => { if (btn.classList.contains("is-holding")) cancel(); }));
-  btn.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+  btn.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!e.repeat) go(); } });
   btn.addEventListener("click", (e) => { if (e.detail === 0) go(); }); // assistive tech "click"
 }
 async function readJobLink() {
@@ -289,10 +289,15 @@ async function tiers() {
 
 // ---------- the interview ----------
 let talking = false, S = null, P = null, qi = 0, cur = null, used = 0, asked = new Set(), listener = null, stopLevel = null, typed = false;
-let clock = 0, startedAt = 0, silenceT = 0, phase = "idle", selfStream = null, turnId = 0;
+let clock = 0, startedAt = 0, silenceT = 0, phase = "idle", selfStream = null, turnId = 0, starting = false, answeredTurn = -1, timeUpShown = false;
+const kept = {}, writing = new Set(); // sessions storage couldn't hold; reports being written
 
 async function startInterview() {
-  if (talking) return;
+  if (talking || starting) return;
+  starting = true;
+  try { await begin(); } finally { starting = false; }
+}
+async function begin() {
   const roleText = $("role").value.trim() || (st.job && st.job.title) || "";
   const role = roleOf(roleText);
   P = plan({ resume: st.resume, role, job: st.job, minutes: st.minutes, style: st.style });
@@ -304,7 +309,7 @@ async function startInterview() {
   if (stopMeter) { stopMeter(); stopMeter = null; }
   typed = !canListen || !st.micOK;
   if (canListen && !st.micOK) { try { await openMic(); st.micOK = true; typed = false; } catch (e) { typed = true; } }
-  talking = true; qi = 0; asked = new Set(); turnId = 0;
+  talking = true; qi = 0; asked = new Set(); turnId = 0; answeredTurn = -1; timeUpShown = false;
   location.hash = "#/talk";
   $("v-talk").hidden = false; ["home", "check", "setup", "report", "history"].forEach((v) => ($("v-" + v).hidden = true));
   $("t-tier").textContent = st.brain.name;
@@ -325,6 +330,11 @@ function tickClock() {
   const l = left();
   $("t-time").textContent = fmtTime(Math.max(0, l));
   $("t-time").classList.toggle("is-low", l < 120);
+  if (l <= 0 && talking && !timeUpShown) {
+    timeUpShown = true;
+    toast("Time's up. Finish this answer and the interview ends.");
+    if (phase === "listening") $("t-state").textContent = "Time's up: finish this answer.";
+  }
 }
 function setMode(type) {
   typed = type;
@@ -355,7 +365,7 @@ async function ask(q, isFollow) {
   if (typed) { setState("idle", "Your turn: type your answer."); $("t-type").focus(); }
   else listen();
 }
-function listen() {
+function listen(carry) {
   if (!talking || phase !== "listening") return;
   stopListening();
   listener = new Listener({
@@ -371,8 +381,9 @@ function listen() {
     },
     onState: () => {}
   });
+  if (carry) { listener.final = carry.text; listener.prior = carry.ms; $("t-said").textContent = carry.text; }
   if (!listener.start()) { setMode(true); return; }
-  setState("listening", "Pip is listening. Take your time.");
+  setState("listening", timeUpShown ? "Time's up: finish this answer." : "Pip is listening. Take your time.");
 }
 function armSilence(text) {
   clearTimeout(silenceT);
@@ -380,11 +391,12 @@ function armSilence(text) {
   if (text.split(/\s+/).length < 8) return;
   silenceT = setTimeout(() => { if (phase === "listening" && !typed) finishAnswer(); }, 5000);
 }
-function stopListening() { if (listener) { listener.stop(); listener = null; } }
+function stopListening() { clearTimeout(silenceT); if (listener) { listener.stop(); listener = null; } }
 function setState(s, label) { pipState($("pip-talk"), s); $("t-state").textContent = label; if (s !== "listening") pipLevel($("pip-talk"), 0); }
 
 async function finishAnswer(skip) {
-  if (phase !== "listening") return;
+  if (phase !== "listening" || answeredTurn === turnId) return;
+  answeredTurn = turnId;
   phase = "thinking";
   clearTimeout(silenceT);
   const my = turnId;
@@ -414,15 +426,19 @@ $("t-skip").addEventListener("click", () => {
   if (phase === "speaking") { turnId++; cancelSpeech(); phase = "listening"; }
   finishAnswer(true);
 });
+// only while it's your turn: the words so far and their timing are kept
 $("t-repeat").addEventListener("click", () => {
-  if (!cur || !talking) return;
-  const keep = listener ? listener.text() : "";
-  stopListening(); phase = "speaking"; setState("talking", "Pip is repeating the question…");
+  if (!cur || !talking || phase !== "listening") return;
+  const carry = listener ? { text: listener.text(), ms: listener.spokeMs() } : null;
+  stopListening();
+  const my = ++turnId;
+  phase = "speaking"; $("t-done").disabled = true;
+  setState("talking", "Pip is repeating the question…");
   speak(cur.q, { voiceName: st.voice }).then(() => {
-    if (!talking) return;
-    phase = "listening";
-    if (typed) setState("idle", "Your turn: type your answer.");
-    else { listen(); if (keep && listener) { listener.final = keep; $("t-said").textContent = keep; } }
+    if (my !== turnId || !talking) return;
+    phase = "listening"; $("t-done").disabled = false;
+    if (typed) { setState("idle", "Your turn: type your answer."); $("t-type").focus(); }
+    else listen(carry && carry.text ? carry : null);
   });
 });
 $("t-mode").addEventListener("click", () => setMode(!typed));
@@ -436,7 +452,7 @@ async function endInterview(silent) {
     const text = typed ? $("t-type").value.trim() : listener ? listener.stop() : "";
     if (text) S.turns.push({ who: "you", text, q: cur.q, kind: cur.kind, spokeMs: !typed && listener ? listener.spokeMs() : 0, typed });
   }
-  talking = false; turnId++;
+  talking = false; turnId++; $("t-done").disabled = true;
   phase = "idle";
   clearInterval(clock); clearTimeout(silenceT);
   cancelSpeech(); stopListening();
@@ -449,25 +465,27 @@ async function endInterview(silent) {
   S.ended = Date.now();
   const answered = S.turns.filter((t) => t.who === "you" && t.text.trim()).length;
   if (!answered) { if (!silent) { toast("No answers yet, so there's no report."); location.hash = "#/setup"; } return; }
-  store.save(S);
-  const id = S.id, brain = st.brain;
+  const id = S.id, brain = st.brain, sess = S;
+  const saved = store.save(sess);
+  if (!saved) { kept[id] = sess; toast("This browser's storage is full, so this report isn't in History. Download it to keep it."); }
   if (!silent) location.hash = "#/report/" + id;
-  else toast("The interview was saved to History.");
-  // written feedback from the on-device AI, when one is running
+  else if (saved) toast("The interview was saved to History.");
+  // written feedback from the on-device AI, when one is running (kept in memory while it's written)
   if (brain.tier > 1) {
-    const sess = store.get(id);
-    sess.aiPending = true; store.save(sess);
+    writing.add(id);
+    if (location.hash === "#/report/" + id) drawReport(id);
     const text = await brain.feedback(sess);
-    const fresh = store.get(id); if (!fresh) return;
-    fresh.aiPending = false; if (text) { fresh.ai = text; fresh.aiBy = brain.name; }
-    store.save(fresh);
+    writing.delete(id);
+    if (text) { sess.ai = text; sess.aiBy = brain.name; }
+    const fresh = store.get(id);
+    if (fresh) { if (text) { fresh.ai = text; fresh.aiBy = brain.name; } store.save(fresh); }
     if (location.hash === "#/report/" + id) drawReport(id);
   }
 }
 
 // ---------- report ----------
 function drawReport(id) {
-  const s = store.get(id);
+  const s = store.get(id) || kept[id];
   if (!s) { location.hash = "#/history"; return; }
   const r = report(s);
   $("r-when").textContent = `${new Date(s.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${s.roleName}${s.job && s.job.title ? ` · ${s.job.title}${s.job.company ? " at " + s.job.company : ""}` : ""}`;
@@ -484,7 +502,7 @@ function drawReport(id) {
   const f = $("r-fix"); f.textContent = "";
   (r.fix.length ? r.fix : [{ t: "Nothing big stood out. Try a longer or tougher interview next." }]).forEach((x) => f.appendChild(el("li", null, x.t)));
   // written feedback
-  $("r-ai").hidden = !(s.ai || s.aiPending);
+  $("r-ai").hidden = !(s.ai || writing.has(id));
   $("r-ai-src").textContent = s.aiBy ? `by ${s.aiBy}, on your device` : "";
   $("r-ai-t").textContent = s.ai || "Pip is writing it on your device. This can take a minute…";
   // a better answer
