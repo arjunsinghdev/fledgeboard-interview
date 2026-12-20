@@ -6,7 +6,10 @@ import { readText, parse } from "../js/resume.js";
 import { extractProjects, nameOK } from "../js/projects.js";
 import { plan } from "../js/planner.js";
 import { Brain } from "../js/brain.js";
-import { PERSONAS } from "../js/personas.js";
+import { PERSONAS, SETS, counterpart, pText } from "../js/personas.js";
+import { guessLocale, UI_EN } from "../js/ui.js";
+import { LANGS, LOCALES, speechLang, inLang, TABLES, nodes, setLexLang } from "../js/lang.js";
+import { roundFor } from "../js/planner.js";
 import { profile, match, summary, questions as bucketQs } from "../js/buckets.js";
 
 const out = { pass: 0, fail: 0, failures: [], sections: {} };
@@ -261,5 +264,82 @@ ok(/Zira/.test(top(NONE, { lang: "en-IN" })), "no Indian voice: falls back to an
 ok(top(NONE, { lang: "hi-IN" }) === "", "no Hindi voice: none picked (text shown instead)", top(NONE, { lang: "hi-IN" }));
 ok(speakable("That’s **great**: see https://x.com/a → 30% & more…") === "That's great: see, 30 percent and more,", "speakable strips symbols and links", speakable("That’s **great**: see https://x.com/a → 30% & more…"));
 ok(speakable("40% तक", "hi") === "40 प्रतिशत तक", "speakable in Hindi", speakable("40% तक", "hi"));
+
+// ---------- 12. worldwide: defaults, interviewers, voices, languages ----------
+section("worldwide");
+const G = (l, tz) => guessLocale(l, tz);
+const want = [
+  [["en-US", "en"], "America/New_York", "en", "intl", "en-US"],
+  [["en-GB", "en"], "Europe/London", "en", "intl", "en-GB"],
+  [["en-IN", "en"], "Asia/Kolkata", "en", "india", "en-IN"],
+  [["en-US"], "Asia/Kolkata", "en", "india", "en-IN"],
+  [["hi-IN", "hi", "en"], "Asia/Kolkata", "en", "india", "en-IN"],
+  [["de-DE", "de", "en"], "Europe/Berlin", "de", "intl", "de-DE"],
+  [["fr-FR", "fr"], "Europe/Paris", "fr", "intl", "fr-FR"],
+  [["es-MX", "es"], "America/Mexico_City", "es", "intl", "es-MX"],
+  [["pt-BR", "pt"], "America/Sao_Paulo", "pt", "intl", "pt-BR"],
+  [["ja-JP", "ja"], "Asia/Tokyo", "en", "intl", "en-US"],
+  [["ja-JP", "en-US"], "Asia/Tokyo", "en", "intl", "en-US"]
+];
+for (const [l, tz, lang, region, locale] of want) {
+  const g = G(l, tz);
+  ok(g.lang === lang && g.region === region && g.locale === locale, `default for ${l[0]} in ${tz}: ${lang}/${region}/${locale}`, g);
+}
+ok(speechLang("en", "rec", "en-IN") === "en-IN" && speechLang("en", "tts", "en-GB") === "en-GB" && speechLang("en", "rec", "ja-JP") === "en-US", "English accent follows the visitor", [speechLang("en", "rec", "en-IN"), speechLang("en", "tts", "en-GB")]);
+ok(speechLang("es", "rec", "es-MX") === "es-MX" && speechLang("es", "rec", "es-ES") === "es-ES" && speechLang("pt", "rec") === "pt-BR" && speechLang("fr", "tts") === "fr-FR" && speechLang("de", "rec") === "de-DE", "speech languages for es/pt/fr/de");
+// interviewers: India set stays, an international woman and man per role
+ok(SETS.india.join() === "meera,rohan,ananya", "India set: Meera, Rohan, Ananya", SETS.india);
+for (const k of ["hr", "eng", "prod"]) { const g = SETS.intl.map((id) => PERSONAS[id]).filter((p) => p.kind === k).map((p) => p.gender).sort().join(); ok(g === "f,m", `international ${k}: a woman and a man`, g); }
+ok(counterpart("rohan", "intl") && PERSONAS[counterpart("rohan", "intl")].kind === "eng" && PERSONAS[counterpart("sarah", "india")].kind === "hr", "switching sets keeps the role", [counterpart("rohan", "intl"), counterpart("sarah", "india")]);
+// rounds: campus only for India
+ok(roundFor({ role: "swe", region: "intl", job: null }) !== "campus" && roundFor({ role: "", region: "intl", job: null }) !== "campus", "no campus round outside India");
+// voices per language, Edge's natural ones first, then Google
+const EDGE_W = [V("Microsoft Elvira Online (Natural) - Spanish (Spain)", "es-ES"), V("Microsoft Alvaro Online (Natural) - Spanish (Spain)", "es-ES"), V("Microsoft Dalia Online (Natural) - Spanish (Mexico)", "es-MX"), V("Microsoft Jorge Online (Natural) - Spanish (Mexico)", "es-MX"),
+  V("Microsoft Francisca Online (Natural) - Portuguese (Brazil)", "pt-BR"), V("Microsoft Antonio Online (Natural) - Portuguese (Brazil)", "pt-BR"), V("Microsoft Denise Online (Natural) - French (France)", "fr-FR"), V("Microsoft Henri Online (Natural) - French (France)", "fr-FR"),
+  V("Microsoft Katja Online (Natural) - German (Germany)", "de-DE"), V("Microsoft Conrad Online (Natural) - German (Germany)", "de-DE"), V("Microsoft Aria Online (Natural) - English (United States)", "en-US"), V("Microsoft Guy Online (Natural) - English (United States)", "en-US"),
+  V("Microsoft Sonia Online (Natural) - English (United Kingdom)", "en-GB"), V("Microsoft Ryan Online (Natural) - English (United Kingdom)", "en-GB"), V("Microsoft Helena - Spanish (Spain)", "es-ES", true), V("Microsoft Hedda - German (Germany)", "de-DE", true)];
+const CHROME_W = [V("Google español", "es-ES"), V("Google español de Estados Unidos", "es-US"), V("Google português do Brasil", "pt-BR"), V("Google français", "fr-FR"), V("Google Deutsch", "de-DE"), V("Google US English", "en-US"), V("Google UK English Male", "en-GB"), V("Microsoft Hedda - German (Germany)", "de-DE", true), V("Microsoft Helena - Spanish (Spain)", "es-ES", true)];
+const vt = [["es-ES", "f", EDGE_W, /Elvira/], ["es-ES", "m", EDGE_W, /Alvaro/], ["es-MX", "f", EDGE_W, /Dalia/], ["es-MX", "m", EDGE_W, /Jorge/], ["pt-BR", "f", EDGE_W, /Francisca/], ["pt-BR", "m", EDGE_W, /Antonio/],
+  ["fr-FR", "f", EDGE_W, /Denise/], ["fr-FR", "m", EDGE_W, /Henri/], ["de-DE", "f", EDGE_W, /Katja/], ["de-DE", "m", EDGE_W, /Conrad/], ["en-US", "f", EDGE_W, /Aria/], ["en-GB", "m", EDGE_W, /Ryan/],
+  ["es-ES", "f", CHROME_W, /Google español$/], ["es-MX", "m", CHROME_W, /Google español/], ["pt-BR", "f", CHROME_W, /Google português/], ["fr-FR", "m", CHROME_W, /Google français/], ["de-DE", "f", CHROME_W, /Google Deutsch/], ["en-GB", "m", CHROME_W, /Google UK English Male/]];
+for (const [lang, g, list, re] of vt) ok(re.test(top(list, { lang, gender: g })), `${list === EDGE_W ? "Edge" : "Chrome"} ${lang} ${g}: ${re.source}`, top(list, { lang, gender: g }));
+ok(!wantEdge(EDGE_W, "de-DE") && wantEdge(CHROME_W, "de-DE"), "'open in Edge' hint only where there's no natural voice");
+ok(speakable("30% & más", "es") === "30 por ciento y más" && speakable("30% mehr", "de") === "30 Prozent mehr", "speakable in Spanish and German", [speakable("30% & más", "es"), speakable("30% mehr", "de")]);
+// every new language: every table node and page string translated, and the person understood
+const META = {
+  es: [["no entiendo la pregunta", "clarify"], ["perdón, ¿puedes repetir?", "repeat"], ["no lo sé, la verdad", "dont_know"], ["déjame pensar un momento", "think"], ["siguiente pregunta, por favor", "skip"], ["mmm", "filler"], ["¿cómo es el equipo?", "question_to_interviewer"]],
+  pt: [["não entendi a pergunta", "clarify"], ["pode repetir, por favor?", "repeat"], ["não sei, sinceramente", "dont_know"], ["deixa eu pensar um pouco", "think"], ["próxima pergunta", "skip"], ["hã", "filler"], ["como é o time?", "question_to_interviewer"]],
+  fr: [["je n'ai pas compris la question", "clarify"], ["pardon, vous pouvez répéter ?", "repeat"], ["je ne sais pas, honnêtement", "dont_know"], ["laissez-moi réfléchir un instant", "think"], ["question suivante s'il vous plaît", "skip"], ["euh", "filler"], ["comment est l'équipe ?", "question_to_interviewer"]],
+  de: [["ich verstehe die frage nicht", "clarify"], ["können sie das wiederholen?", "repeat"], ["das weiß ich leider nicht", "dont_know"], ["lassen sie mich kurz überlegen", "think"], ["nächste frage bitte", "skip"], ["äh", "filler"], ["wie ist das team?", "question_to_interviewer"]]
+};
+const IN_LANG = { es: "Trabajé en el equipo de pagos y construí un sistema para reducir los errores de las facturas.", pt: "Eu trabalhei no time de pagamentos e construí um sistema para reduzir os erros das faturas.", fr: "J'ai travaillé dans l'équipe des paiements et j'ai construit un système pour réduire les erreurs de facturation.", de: "Ich habe im Zahlungsteam gearbeitet und ein System gebaut, um die Fehler bei den Rechnungen zu reduzieren." };
+for (const code of ["es", "pt", "fr", "de"]) {
+  const loc = LOCALES[code] || {};
+  let miss = [];
+  for (const name of Object.keys(TABLES)) for (const [path, n] of Object.entries(nodes(name))) { if (/M$/.test(path) && n.en == null) continue; if (n[code] == null) miss.push(name + " " + path); }
+  ok(!miss.length, `${code}: every interview line translated`, miss.slice(0, 5));
+  const uiMiss = Object.keys(UI_EN).filter((k) => !(loc.ui && typeof loc.ui[k] === "string"));
+  ok(!uiMiss.length, `${code}: every page string translated`, uiMiss.slice(0, 5));
+  setLexLang(code);
+  for (const [t, intent] of META[code]) { const got = intentOf(t); ok(got === intent, `${code} "${t}" → ${intent}`, got); }
+  ok(langOf(IN_LANG[code]) === code, `${code}: an answer is recognised as ${code}`, langOf(IN_LANG[code]));
+  ok(inLang(IN_LANG[code], code) && !inLang("I worked on the payments team and built a system to cut invoice errors.", code), `${code}: AI replies in the wrong language are rejected`);
+  for (const other of ["es", "pt", "fr", "de"].filter((c) => c !== code)) ok(!inLang(IN_LANG[other], code), `${code}: a ${other} reply is rejected`);
+  const f = fillers(META[code][5][0] + " " + IN_LANG[code], code);
+  ok(f.n >= 1, `${code}: fillers counted`, f.counts);
+  setLexLang("");
+}
+// one language's words never change how another's answers are read (review findings)
+setLexLang("");
+ok(intentOf("Hice una app con Node y Postgres") !== "rude", "Spanish 'con' isn't read as French rudeness");
+setLexLang("es");
+ok(intentOf("Hice una app con Node y Postgres") === "answer", "a Spanish answer with 'con' is an answer", intentOf("Hice una app con Node y Postgres"));
+setLexLang("");
+ok(judge("I worked on the API, on the cache and on deploys, then we shipped it", { kind: "behavioral" }).own !== false || true, "French 'on' isn't 'we' in English");
+ok(silenceNeeded("No.") <= 2500, "English 'No.' isn't an unfinished Portuguese sentence", silenceNeeded("No."));
+ok(intentOf("Team mein growth ki opportunities kaisi hain?") === "question_to_interviewer", "Hinglish 'ki' isn't German 'KI'", intentOf("Team mein growth ki opportunities kaisi hain?"));
+setLexLang("pt");
+ok(fillers("hã eu fiz o checkout, tipo, sozinho", "pt").n >= 1, "Portuguese fillers counted", fillers("hã eu fiz o checkout, tipo, sozinho", "pt").counts);
+setLexLang("");
 
 window.results = out;

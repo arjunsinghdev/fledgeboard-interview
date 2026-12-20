@@ -1,7 +1,7 @@
 // Feedback that needs no AI: counted from the transcript. Works for English,
 // Hinglish (Roman script) and Hindi (Devanagari), and for mixed speech.
 import { jobSkills } from "./planner.js";
-import { r } from "./lang.js";
+import { r, reg, lexWords, lx, lxCount, lxWhole, LOCALES } from "./lang.js";
 import { judge } from "./convo.js";
 
 // words: letters with their Devanagari marks, or numbers
@@ -20,13 +20,18 @@ const IF_WORDS = new Set(["agar", "jab", "jaise", "if", "when", "once", "अग�
 const OF_WORDS = new Set(["ka", "ki", "ke", "iska", "uska", "is", "us", "kya", "का", "की", "के", "इसका", "उसका", "इस", "उस", "क्या"]);
 
 // fillers in one answer: { counts, n } where n is how many count
-export function fillers(text) {
+// lang adds that language's own fillers (Spanish "este, o sea", German "äh, halt"…)
+export function fillers(text, lang = "") {
   const t = tokens(text), counts = {};
+  const lex = (LOCALES[lang] && LOCALES[lang].lex) || null;
+  const always = lex ? lexWords("fillAlways", lang) : null, half = lex ? lexWords("fillHalf", lang) : null;
   let n = 0, halves = 0;
   const add = (k) => { counts[k] = (counts[k] || 0) + 1; n++; };
   for (let i = 0; i < t.length; i++) {
     const w = t[i].w, prev = t[i - 1], next = t[i + 1];
-    if (ALWAYS.has(w)) { add(w); continue; }
+    if (ALWAYS.has(w) || (always && (always.has(w) || lxWhole("fillAlways", lang).test(w)))) { add(w); continue; }
+    // a word that's a filler only at the start of a sentence or on its own ("also," "pues," "bon,")
+    if (half && (half.has(w) || lxWhole("fillHalf", lang).test(w))) { if (i === 0 || (prev && prev.p) || t[i].p) { counts[w] = (counts[w] || 0) + 1; halves++; } continue; }
     if (HALF.has(w)) {
       // "I like React" isn't a filler; "it was like, slow" and "…right?" are
       const fill = w === "like" ? (t[i].p || (prev && (prev.p || /^(was|is|it's|its|were|and|so|um|uh|just|totally|literally|basically)$/.test(prev.w)) && !(next && /^(to|this|that|a|an|the|it|them|him|her|working|using)$/.test(next.w)) ) || (next && FILLERISH.has(next.w)))
@@ -50,13 +55,14 @@ export function fillers(text) {
     if (w === "woh" || w === "वो") { if ((next && (next.w === w || FILLERISH.has(next.w))) || t[i].p) add(w); continue; }
   }
   const low = " " + t.map((x) => x.w).join(" ") + " ";
-  for (const ph of PHRASES) { const c = low.split(" " + ph + " ").length - 1; if (c) { counts[ph] = (counts[ph] || 0) + c; n += c; } }
+  for (const ph of [...PHRASES, ...(lex ? lexList(lex, "fillPhrases") : [])]) { const c = low.split(" " + ph + " ").length - 1; if (c) { counts[ph] = (counts[ph] || 0) + c; n += c; } }
   n += Math.floor(halves / 2);
   return { counts, n };
 }
 
 const HEDGES = ["i think", "i guess", "maybe", "probably", "i'm not sure", "i am not sure", "hopefully", "i feel like", "shayad", "lagta hai", "pata nahi", "शायद", "लगता है", "पता नहीं"];
 const count = (low, list) => list.reduce((s, h) => s + (low.split(h).length - 1), 0);
+const lexList = (lex, key) => (lex && Array.isArray(lex[key]) ? lex[key] : []);
 const I_SET = new Set(["i", "my", "me", "maine", "mera", "meri", "mere", "mujhe", "मैं", "मैंने", "मेरा", "मेरी", "मेरे", "मुझे"]);
 const WE_SET = new Set(["we", "our", "hum", "humne", "humara", "humari", "humare", "hamne", "hamara", "hamari", "hamare", "हम", "हमने", "हमारा", "हमारी", "हमारे"]);
 const NUM = /[\d०-९]|\b(percent|half|double|twice|thousand|million|lakh|crore|hazaar|hazar|pratishat|guna)\b|हज़ार|हजार|लाख|करोड़|प्रतिशत|गुना|आधा/;
@@ -67,28 +73,30 @@ const STAR = {
   result: /\b(result|outcome|in the end|as a result|which led|so that|saved|improved|reduced|increased|launched|shipped|nateeja|natija|isse|jiski wajah se|kam ho gaya|badh gaya|kam hua|badha)\b|नतीजा|परिणाम|इससे|कम हो गया|बढ़ गया|कम हुआ|बढ़ा/
 };
 // comfortable speaking pace by language (words a minute)
-export const PACE = { hi: { lo: 90, hi: 150, fast: 160, slow: 80 }, other: { lo: 110, hi: 170, fast: 175, slow: 100 } };
-const pace = (lang) => (lang === "hi" ? PACE.hi : PACE.other);
+// German words are longer, so fewer a minute
+export const PACE = { hi: { lo: 90, hi: 150, fast: 160, slow: 80 }, de: { lo: 90, hi: 150, fast: 165, slow: 80 }, other: { lo: 110, hi: 170, fast: 175, slow: 100 } };
+const pace = (lang) => PACE[lang] || PACE.other;
 
 // one answer: words, pace, fillers, structure
 export function measure(a, job, lang = "en") {
   const text = a.text || "", low = text.toLowerCase(), tk = tokens(text);
   const n = tk.length, secs = Math.max(1, (a.spokeMs || 0) / 1000);
-  const f = fillers(text);
+  const f = fillers(text, lang);
   let i = 0, we = 0;
+  const myI = lexWords("ownWords", lang), myWe = lexWords("weWords", lang);
   for (const x of tk) {
-    if (I_SET.has(x.w) || (x.w === "main" && lang !== "en")) i++;
-    else if (WE_SET.has(x.w) || (x.w === "us" && lang === "en")) we++;
+    if (I_SET.has(x.w) || myI.has(x.w) || (x.w === "main" && ["hinglish", "hi"].includes(lang))) i++;
+    else if (WE_SET.has(x.w) || myWe.has(x.w) || (x.w === "us" && lang === "en")) we++;
   }
-  const numbers = NUM.test(low);
+  const numbers = NUM.test(low) || lx("num", lang).test(low);
   const star = {};
-  for (const k in STAR) star[k] = STAR[k].test(low);
+  for (const k in STAR) star[k] = STAR[k].test(low) || lx("star_" + k, lang).test(low);
   if (numbers) star.result = true;
   const keys = job && job.text ? jobSkills(job.text) : [];
   const covered = keys.filter((k) => low.includes(k.toLowerCase()));
   return {
     words: n, wpm: a.spokeMs ? Math.round(n / (secs / 60)) : null, fillers: f.counts, fillerN: f.n, fillerRate: n ? f.n / n : 0,
-    hedges: count(low, HEDGES), i, we, numbers, star, starN: Object.values(star).filter(Boolean).length, covered
+    hedges: count(low, HEDGES) + lxCount("hedges", low, lang), i, we, numbers, star, starN: Object.values(star).filter(Boolean).length, covered
   };
 }
 
@@ -183,3 +191,4 @@ export function threads(session) {
     return { q: th.q.q, turns: th.turns, depth: th.depth || 0, outcome: th.outcome || "", label: pick(OUTCOME_LABEL[th.outcome] || OUTCOME_LABEL.answered), strong, tips: answers.length ? missing.slice(0, 2).map((k) => pick(TIP[k])) : [], score: Object.values(met).filter(Boolean).length };
   });
 }
+reg("analyze.TIP", TIP); reg("analyze.GOOD", GOOD); reg("analyze.OUTCOME_LABEL", OUTCOME_LABEL);

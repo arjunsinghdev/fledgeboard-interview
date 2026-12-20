@@ -1,12 +1,96 @@
-// The three interview languages: English (India), Hinglish (Roman script)
-// and Hindi (Devanagari). Every line the interviewer says, and the report's
-// feedback, comes from here.
+// The interview languages. English, Hinglish (Roman script) and Hindi
+// (Devanagari) live in this file and the other modules' tables; Spanish,
+// Portuguese (Brazil), French and German come from js/locales/*.js and are
+// merged into the same tables by reg(): table path → text.
+import es from "./locales/es.js";
+import pt from "./locales/pt.js";
+import fr from "./locales/fr.js";
+import de from "./locales/de.js";
 
+// rec: speech recognition; tts: the voice; ui: the page's language; region: which interviewers
 export const LANGS = {
-  en: { label: "English", rec: "en-IN", tts: "en-IN" },
-  hinglish: { label: "Hinglish", rec: "en-IN", tts: "en-IN" },
-  hi: { label: "हिन्दी", rec: "hi-IN", tts: "hi-IN" }
+  en: { label: "English", rec: "en-US", tts: "en-US", ui: "en", region: "intl" },
+  hinglish: { label: "Hinglish", rec: "en-IN", tts: "en-IN", ui: "en", region: "india" },
+  hi: { label: "हिन्दी", rec: "hi-IN", tts: "hi-IN", ui: "hi", region: "india" },
+  es: { label: "Español", rec: "es-ES", tts: "es-ES", ui: "es", region: "intl" },
+  pt: { label: "Português (Brasil)", rec: "pt-BR", tts: "pt-BR", ui: "pt", region: "intl" },
+  fr: { label: "Français", rec: "fr-FR", tts: "fr-FR", ui: "fr", region: "intl" },
+  de: { label: "Deutsch", rec: "de-DE", tts: "de-DE", ui: "de", region: "intl" }
 };
+export const base = (lang) => (LANGS[lang] ? lang : "en");
+// English is heard and spoken with the person's own accent: en-IN, en-GB, en-US…
+const EN_LOCALES = ["en-IN", "en-GB", "en-US", "en-AU", "en-CA", "en-IE", "en-NZ", "en-ZA", "en-SG", "en-PH"];
+export function speechLang(lang, kind = "rec", locale = "") {
+  if (lang === "en") { const l = EN_LOCALES.find((x) => x.toLowerCase() === (locale || "").toLowerCase()); return l || "en-US"; }
+  if (lang === "es" && /^es-(MX|US|AR|CO|CL|PE|VE|EC|GT|CU|BO|DO|HN|PY|SV|NI|CR|PA|UY|PR)$/i.test(locale)) return "es-MX";
+  return (LANGS[lang] || LANGS.en)[kind];
+}
+export const LOCALES = { es, pt, fr, de };
+
+// a table node is an object with an "en" key and at least one other language;
+// locale files give, per table, "path.to.node" → text in the node's shape
+const LANG_KEYS = new Set(["en", "hinglish", "hi", "es", "pt", "fr", "de"]);
+const isNode = (o) => o && typeof o === "object" && !Array.isArray(o) && !(o instanceof RegExp) && Object.keys(o).length > 0 && Object.keys(o).every((k) => LANG_KEYS.has(k));
+export const TABLES = {};
+function walk(o, path, fn) {
+  if (!o || typeof o !== "object" || o instanceof RegExp) return;
+  if (isNode(o)) { fn(o, path); return; }
+  for (const k of Object.keys(o)) walk(o[k], path ? path + "." + k : k, fn);
+}
+export function reg(name, table) {
+  TABLES[name] = table;
+  for (const [code, lc] of Object.entries(LOCALES)) {
+    const d = lc && lc.t && lc.t[name];
+    if (!d) continue;
+    walk(table, "", (node, path) => { if (d[path] != null) node[code] = d[path]; });
+  }
+  return table;
+}
+// every node's path and its English (or Hinglish) text, for translators and tests
+// how much a text looks like Spanish, Portuguese, French or German: its own common words
+// plus spelling only that language has (ñ, ção, j'ai, ß…), so short answers are still placed
+const ORTHO = {
+  es: /ñ|¿|¡|ci[oó]n(?![\p{L}])|(?<![\p{L}])(?:el|los|las|del|y|pero|muy|es|estoy|hice|porque|también|yo)(?![\p{L}])/gu,
+  pt: /[ãõ]|ç[ãõo]|lh|nh|(?<![\p{L}])(?:não|em|um|uma|os|dos|das|na|no|eu|mas|muito|também|porque|fiz|é)(?![\p{L}])/gu,
+  fr: /(?<![\p{L}])[jldmnstc]['’](?=\p{L})|qu['’]|[èêëîïôûœ]|eau|(?<![\p{L}])(?:le|les|des|du|est|une|et|je|nous|mais|très|avec|pour|parce|aussi|ça)(?![\p{L}])/gu,
+  de: /ß|[äöü]|sch|(?<![\p{L}])(?:ich|und|der|die|das|ist|nicht|ein|eine|mit|für|auch|habe|wir|aber|sehr|weil)(?![\p{L}])/gu
+};
+// one whole word against a key's fragments ("h?ã+", "e+h")
+const LXW = {};
+export function lxWhole(key, lang = "") { lang = lexLang(lang) || "-"; const k = key + "|" + lang; if (!(k in LXW)) { const a = lexList(key, lang).filter((x) => { try { new RegExp(x, "u"); return true; } catch (e) { return false; } }); LXW[k] = a.length ? new RegExp("^(?:" + a.join("|") + ")$", "iu") : NEVER; } return LXW[k]; }
+export function langScore(t, code) { const s = (t || "").toLowerCase(); return lxCount("langWords", s, code) + ((s.match(ORTHO[code]) || []).length); }
+export const enScore = (t) => ((" " + (t || "").toLowerCase() + " ").match(/[^\p{L}](the|and|is|was|i|to|of|in|it|that|with|for|my|we|this|have|on|you|your|what|how|did)(?=[^\p{L}])/gu) || []).length;
+export function nodes(name) { const out = {}; walk(TABLES[name], "", (n, p) => (out[p] = n)); return out; }
+export function paths(name) { const out = {}; walk(TABLES[name], "", (n, p) => (out[p] = n.en ?? n.hinglish)); return out; }
+// words and phrases that mean something in each new language (intents, fillers,
+// "because", "I"…), from each locale's lex: lists of regex fragments, lowercase.
+// lx(key) matches any language's; lx(key, lang) only that one's.
+const LXC = {};
+// the language being spoken: lx(key) with no language uses its lists only, so Spanish "con" or
+// German "mein" never change how an English or Hinglish answer is read
+let LEXLANG = "";
+export const setLexLang = (lang) => { LEXLANG = LOCALES[lang] ? lang : ""; };
+const lexLang = (lang) => (lang === undefined || lang === "" ? LEXLANG : lang);
+const lexList = (key, lang) => { const l = lexLang(lang); return (l && LOCALES[l] && LOCALES[l].lex && LOCALES[l].lex[key]) || []; };
+const NEVER = /(?!)/;
+const B0 = "(?<![\\p{L}\\p{M}\\d])", B1 = "(?![\\p{L}\\p{M}\\d])";
+function compile(key, lang, flags, tail = "") {
+  lang = lexLang(lang);
+  const id = key + "|" + (lang || "-") + "|" + flags + "|" + tail;
+  if (!(id in LXC)) {
+    const a = lexList(key, lang).filter((x) => typeof x === "string" && x);
+    try { LXC[id] = a.length ? new RegExp(B0 + "(?:" + a.join("|") + ")" + B1 + tail, flags) : NEVER; } catch (e) { console.warn("[lex]", key, lang, e.message); LXC[id] = NEVER; }
+  }
+  return LXC[id];
+}
+export const lx = (key, lang) => compile(key, lang, "iu");
+export const lxEnd = (key, lang) => compile(key, lang, "iu", "\\s*[,.…]*\\s*$");
+export const lxCount = (key, text, lang) => { const r = compile(key, lang, "giu"); return r === NEVER ? 0 : ((text || "").match(r) || []).length; };
+const LWC = {};
+export const lexWords = (key, lang) => { const l = lexLang(lang) || "-"; return LWC[key + l] || (LWC[key + l] = new Set(lexList(key, l === "-" ? "-" : l).map((x) => String(x).toLowerCase()))); };
+
+// text for a language: its own, else English
+export const tx = (node, lang) => (node ? (node[base(lang)] ?? node.en) : "");
 
 export const fmt = (s, p = {}) => s.replace(/\{(\w+)\}/g, (_, k) => (p[k] != null ? p[k] : ""));
 const rnd = (a) => a[Math.floor(Math.random() * a.length)];
@@ -21,6 +105,7 @@ export function vary(key, list) {
 
 // text by language; L[key][lang] is a string or a list of variants
 export const L = {
+  mentioned: { en: "You mentioned {n}. What was the hardest part of building it?", hinglish: "Aapne {n} mention kiya. Usse banane mein sabse mushkil part kya tha?", hi: "आपने {n} का ज़िक्र किया। उसे बनाने में सबसे मुश्किल हिस्सा क्या था?" },
   smalltalk: {
     en: ["Before we begin, how's your day going so far?", "So, how has your day been?", "How are you doing today?"],
     hinglish: ["Shuru karne se pehle, aapka din kaisa ja raha hai?", "Aur batao, aaj ka din kaisa raha ab tak?", "Kaise ho aap? Din kaisa chal raha hai?"],
@@ -105,7 +190,12 @@ export const L = {
   },
   timeUp: { en: "We're almost out of time, so let's wrap up.", hinglish: "Time almost khatam hai, toh wrap up karte hain.", hi: "समय लगभग ख़त्म है, तो समेटते हैं।" }
 };
-export const say = (key, lang, p) => { const v = (L[key] && (L[key][lang] || L[key].en)) || ""; return fmt(Array.isArray(v) ? vary(key + lang, v) : v, p); };
+// male speakers use the key's "M" version when a language has one (Hindi verbs agree with the speaker)
+export const say = (key, lang, p, male = false) => {
+  const b = base(lang), m = male && L[key + "M"] && L[key + "M"][b];
+  const v = m || (L[key] && (L[key][b] ?? L[key].en)) || "";
+  return fmt(Array.isArray(v) ? vary(key + b, v) : v, p);
+};
 
 // follow-ups: kind → variants
 export const FOLLOW = {
@@ -149,9 +239,9 @@ export const FOLLOW = {
 // how an answer's text shows a question back to the interviewer
 export function hasQuestion(t) {
   const s = (t || "").trim();
-  return /\?|^(what|how|why|when|where|who|which|is|are|do|does|can|could|will|would)\b|\b(kya|kaise|kab|kitna|kitne|kaun|kyun|kahan)\b/i.test(s) || /(^|[\s,।])(क्या|कैसे|कब|कितना|कितने|कितनी|कौन|क्यों|कहाँ)(?=$|[\s,।?])/.test(s);
+  return lx("qstart").test((s.split(/\s+/)[0] || "").toLowerCase().replace(/^¿/, "")) || /\?|^(what|how|why|when|where|who|which|is|are|do|does|can|could|will|would)\b|\b(kya|kaise|kab|kitna|kitne|kaun|kyun|kahan)\b/i.test(s) || /(^|[\s,।])(क्या|कैसे|कब|कितना|कितने|कितनी|कौन|क्यों|कहाँ)(?=$|[\s,।?])/.test(s);
 }
-export function badDay(t) { return /\b(tired|busy|hectic|bad|stress|stressful|long day|not (great|good)|exhausted|thak|thaka|thaki|bura|mushkil|pareshan)\b|थक|बुरा|मुश्किल|परेशान|व्यस्त/i.test(t || ""); }
+export function badDay(t) { return /\b(tired|busy|hectic|bad|stress|stressful|long day|not (great|good)|exhausted|thak|thaka|thaki|bura|mushkil|pareshan)\b|थक|बुरा|मुश्किल|परेशान|व्यस्त/i.test(t || "") || lx("badDay").test((t || "").toLowerCase()); }
 
 // does a model's reply look like the asked language?
 export function inLang(text, lang) {
@@ -160,7 +250,12 @@ export function inLang(text, lang) {
   if (!deva && !latin) return false;
   if (lang === "hi") return deva > latin;
   if (lang === "hinglish") return latin > deva * 3 && /\b(hai|hain|kya|aap|aapne|mein|ko|ke|ki|aur|tha|thi|kar|kiya|nahi|toh|kaise|kyun|apne|bataiye|batao)\b/i.test(t);
-  return latin > deva * 3;
+  if (latin <= deva * 3) return false;
+  // Spanish, Portuguese, French, German: mostly that language's small words, not another's
+  const score = (c) => langScore(t, c);
+  const en = enScore(t) * 2;
+  if (LOCALES[lang]) { const mine = score(lang), others = Math.max(en, ...["es", "pt", "fr", "de"].filter((c) => c !== lang).map(score)); return mine >= 2 && mine > others; }
+  return ["es", "pt", "fr", "de"].every((c) => score(c) <= en);
 }
 
 // the report's words
@@ -208,4 +303,18 @@ export const R = {
   f_nothing: { en: "Nothing big stood out. Try a longer or tougher interview next.", hinglish: "Kuch bada issue nahi dikha. Next time lamba ya tough interview try karo.", hi: "कोई बड़ी कमी नहीं दिखी। अगली बार लंबा या कठिन इंटरव्यू आज़माएँ।" },
   f_empty: { en: "No answers were recorded, so there is nothing to look at yet.", hinglish: "Koi answer record nahi hua, toh abhi dekhne ko kuch nahi hai.", hi: "कोई जवाब रिकॉर्ड नहीं हुआ, इसलिए अभी देखने को कुछ नहीं है।" }
 };
-export const r = (key, lang, p) => { const v = R[key] && (R[key][lang] || R[key].en); return typeof v === "string" ? fmt(v, p) : v; };
+export const r = (key, lang, p) => { const v = R[key] && (R[key][base(lang)] ?? R[key].en); return typeof v === "string" ? fmt(v, p) : v; };
+// small words used inside other lines
+export const W = {
+  and: { en: " and ", hinglish: " aur ", hi: " और " },
+  thisRole: { en: "this role", hinglish: "is role", hi: "इस भूमिका" },
+  thatProject: { en: "that project", hinglish: "us project", hi: "उस प्रोजेक्ट" },
+  it: { en: "it", hinglish: "us", hi: "उस" },
+  somethingElse: { en: "something else", hinglish: "koi aur option", hi: "किसी और विकल्प" },
+  avgDepth: { en: "average depth (cross-questions)", hinglish: "average depth (cross-questions)", hi: "औसत गहराई (क्रॉस-सवाल)" },
+  at: { en: " at ", hinglish: ", ", hi: ", " }
+};
+export const w = (key, lang) => tx(W[key], lang);
+// "A, B and C"
+export const list = (a, lang) => (a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + w("and", lang) + a[a.length - 1]);
+reg("lang.L", L); reg("lang.FOLLOW", FOLLOW); reg("lang.R", R); reg("lang.W", W);

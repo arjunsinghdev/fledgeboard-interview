@@ -2,7 +2,7 @@
 // how the resume measures up, and the questions that follow from both.
 import { jobSkills, roleOf, seniority, domainOf, ROLES } from "./planner.js";
 import { fetchJob } from "./job.js";
-import { fmt } from "./lang.js";
+import { fmt, w, reg } from "./lang.js";
 
 // read up to `max` postings, a few at a time; a failed one is skipped
 export async function readBucket(bucket, { max = 10, parallel = 4, onProgress = () => {} } = {}) {
@@ -125,7 +125,7 @@ export function summary(prof, m, lang = "en", hasCv = true) {
   const lines = [];
   for (const r of m.slice(0, 5)) {
     let t = T("ask", lang, { c: r.count, n: prof.n, x: r.key });
-    t += hasCv ? T(r.status === "shown" ? "shown" : r.status, lang, { w: r.where.join(lang === "en" ? " and " : ", "), y: r.near }) : T("noCv", lang);
+    t += hasCv ? T(r.status === "shown" ? "shown" : r.status, lang, { w: r.where.join(w("and", lang)), y: r.near }) : T("noCv", lang);
     lines.push(t);
   }
   const d = prof.duties[0];
@@ -166,7 +166,7 @@ export function questions(prof, m, resume, lang = "en") {
   if (!resume) {
     freq.slice(0, 3).forEach((r, i) => out.push({ q: q(["noCv", "noCv2", "noCv3"][i], lang, { x: r.key, c: r.count, n }), kind: "skill", keys: [r.key], req: r.key, w: r.count }));
     const pair = freq.slice(0, 2).map((r) => r.key);
-    if (pair.length === 2) out.push({ q: q("mix", lang, { x: pair.join(lang === "hi" ? " और " : " and ") }), kind: "role", keys: pair, req: pair[0], w: freq[1].count - 0.5 });
+    if (pair.length === 2) out.push({ q: q("mix", lang, { x: pair.join(w("and", lang)) }), kind: "role", keys: pair, req: pair[0], w: freq[1].count - 0.5 });
     const d0 = prof.duties[0];
     if (d0 && d0.count >= Math.max(1, n / 3)) out.push({ q: q("duty", lang, { x: d0.label[lang] || d0.label.en }), kind: "behavioural", req: d0.label.en, w: d0.count - 0.6 });
     return out.sort((a, b) => b.w - a.w);
@@ -204,3 +204,4 @@ export function readiness(bucket, threadScores, lang = "en") {
     return { key: r.key, count: r.count, n: bucket.n, level, label: t(["work", "almost", "ready"][level]), tip, where: r.where };
   });
 }
+reg("buckets.DUTIES", DUTIES); reg("buckets.S", S); reg("buckets.LVL", LVL); reg("buckets.Q", Q); reg("buckets.RT", RT);

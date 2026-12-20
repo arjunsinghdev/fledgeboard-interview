@@ -17,9 +17,10 @@ export function loadVoices() {
   });
 }
 export const allVoices = () => voices;
-const FEMALE = /neerja|swara|heera|kalpana|aditi|raveena|veena|priya|lekha|kajal|aarohi|ananya|vani|shruti|zira|aria|jenny|sonia|libby|samantha|karen|moira|serena|tessa|fiona|victoria|susan|hazel|catherine|natasha|clara|emma|michelle|ava|allison|female|google हिन्दी/i;
-const MALE = /prabhat|madhur|ravi|hemant|rishi|kunal|rahul|aarav|david|mark|guy|ryan|daniel|george|james|thomas|alex|fred|aaron|arthur|oliver|\bmale\b/i;
-export const genderOf = (v) => (FEMALE.test(v.name) ? "f" : MALE.test(v.name) ? "m" : "");
+const FEMALE = /neerja|swara|elvira|dalia|ximena|abril|laia|estrella|elena|irene|helena|laura|sabina|francisca|thalita|leila|brenda|giovanna|yara|maria|denise|eloise|vivienne|coralie|jacqueline|hortense|julie|katja|amala|seraphina|hedda|louisa|tanja|petra|heera|kalpana|aditi|raveena|veena|priya|lekha|kajal|aarohi|ananya|vani|shruti|zira|aria|jenny|sonia|libby|samantha|karen|moira|serena|tessa|fiona|victoria|susan|hazel|catherine|natasha|clara|emma|michelle|ava|allison|female|google हिन्दी/i;
+const MALE = /prabhat|madhur|alvaro|álvaro|jorge|arnau|dario|pablo|raul|antonio|fabio|julio|valerio|donato|henri|remy|rémy|jerome|claude|paul|conrad|killian|florian|stefan|bernd|christoph|ravi|hemant|rishi|kunal|rahul|aarav|david|mark|guy|ryan|daniel|george|james|thomas|alex|fred|aaron|arthur|oliver|\bmale\b/i;
+// Chrome's own Google voices are women's unless the name says Male
+export const genderOf = (v) => (FEMALE.test(v.name) ? "f" : MALE.test(v.name) ? "m" : /^Google\b/.test(v.name) ? "f" : "");
 export const isNatural = (v) => /natural|neural/i.test(v.name);
 const norm = (l) => (l || "").toLowerCase().replace("_", "-");
 // best first for a language (en-IN or hi-IN) and gender: natural Indian
@@ -45,17 +46,18 @@ export const wantEdge = (list, lang) => !list.some((v) => norm(v.lang) === norm(
 export const isEdge = () => /\bEdg\//.test(navigator.userAgent);
 
 // what a voice should say: no symbols, markdown or links
+const WORDS = { pct: { hi: "प्रतिशत", es: "por ciento", pt: "por cento", fr: "pour cent", de: "Prozent" }, and: { hi: "और", es: "y", pt: "e", fr: "et", de: "und" }, or: { es: "o", pt: "ou", fr: "ou", de: "oder" } };
 export function speakable(t, lang = "en") {
-  const hi = lang === "hi";
+  const pct = WORDS.pct[lang] || "percent", and = WORDS.and[lang] || "and", or = WORDS.or[lang] || "or";
   return (t || "")
     .replace(/https?:\/\/\S+|www\.\S+/g, "")
     .replace(/(\w)[’‘](\w)/g, "$1'$2")
-    .replace(/(\d)\s*%/g, hi ? "$1 प्रतिशत" : "$1 percent")
-    .replace(/\s&\s/g, hi ? " और " : " and ")
-    .replace(/([A-Za-z])\/([A-Za-z])/g, "$1 or $2")
+    .replace(/(\d)\s*%/g, "$1 " + pct)
+    .replace(/\s&\s/g, " " + and + " ")
+    .replace(/([A-Za-z])\/([A-Za-z])/g, "$1 " + or + " $2")
     .replace(/[…]+|\.{3,}/g, ", ")
     .replace(/\s*[→–—]\s*/g, ", ")
-    .replace(/["“”‘’*_#`~>|[\]{}<>^=+\\]/g, " ")
+    .replace(/["“”„‘’«»‹›*_#`~>|[\]{}<>^=+\\]/g, " ")
     .replace(/\s+([,.!?।:;])/g, "$1")
     .replace(/,\s*,/g, ",")
     .replace(/\s+/g, " ").trim();
@@ -66,12 +68,15 @@ export const isSpeaking = () => speaking;
 const jitter = (a, b) => a + Math.random() * (b - a);
 // speaks sentence by sentence with short pauses and a little variation, so it
 // sounds less like a machine; resolves when done or stopped
-export function speak(text, { voiceName, lang = "en", rate = 1, onStart, onEnd, onWord } = {}) {
+// lang: the interview language ("en", "es", "hi"…); locale: its voice language ("en-IN", "es-MX"…)
+const LOC = { en: "en-US", hinglish: "en-IN", hi: "hi-IN", es: "es-ES", pt: "pt-BR", fr: "fr-FR", de: "de-DE" };
+export function speak(text, { voiceName, lang = "en", locale = "", rate = 1, onStart, onEnd, onWord } = {}) {
+  const loc = locale || LOC[lang] || "en-US";
   const clean = speakable(text, lang);
   if (!canSpeak || !clean) { onEnd && onEnd(); return Promise.resolve(); }
   cancelSpeech();
   const parts = clean.match(/[^.!?।]+[.!?।]+|\S[^.!?।]*$/g) || [clean];
-  const voice = voices.find((v) => v.name === voiceName) || rankVoices(voices, { lang: lang === "hi" ? "hi-IN" : "en-IN" })[0];
+  const voice = voices.find((v) => v.name === voiceName) || rankVoices(voices, { lang: loc })[0];
   speaking = true; onStart && onStart();
   return new Promise((resolve) => {
     let i = 0, done = false, guard = null, gap = null;
@@ -87,7 +92,7 @@ export function speak(text, { voiceName, lang = "en", rate = 1, onStart, onEnd, 
         if (done) return;
         const s = new SpeechSynthesisUtterance(parts[i++].trim());
         current = s;
-        if (voice) { s.voice = voice; s.lang = voice.lang; } else s.lang = lang === "hi" ? "hi-IN" : "en-IN";
+        if (voice) { s.voice = voice; s.lang = voice.lang; } else s.lang = loc;
         s.rate = rate * jitter(0.95, 1.03);
         s.pitch = jitter(0.97, 1.03);
         s.onend = () => next(s);

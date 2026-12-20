@@ -1,12 +1,13 @@
 // Fledgeboard Interview: the screens and the conversation.
 import { readFile, readText, parse } from "./resume.js";
-import { ROLES, ROUNDS, roleOf, plan, checkResume, jobSkills, ack, thinking, roundFor } from "./planner.js";
+import { ROLES, ROUNDS, INDIA_ROUNDS, roleOf, roleName, plan, checkResume, jobSkills, ack, thinking, roundFor } from "./planner.js";
 import { report, asText, threads, wordCount } from "./analyze.js";
 import { canListen, canSpeak, loadVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, speak, cancelSpeech, openMic, micLevel, closeMic, Listener, localStatus, installLocal } from "./voice.js";
 import { Brain, builtIn, gpu, modelCached } from "./brain.js";
 import { mountPip, pipState } from "./pip.js";
-import { PERSONAS, mountFace, faceState, faceWord, faceLevel } from "./personas.js";
-import { LANGS, say, r, badDay, hasQuestion } from "./lang.js";
+import { PERSONAS, SETS, counterpart, pText, mountFace, faceState, faceWord, faceLevel } from "./personas.js";
+import { LANGS, say, r, badDay, hasQuestion, w, speechLang, setLexLang, lx } from "./lang.js";
+import { ui, applyUI, guessLocale } from "./ui.js";
 import { intentOf, langOf, newThread, next, line, answerAsk, rephrase, hint, norm, forPersona, unknownNames, allowedNames, silenceNeeded } from "./convo.js";
 import { extractProjects, techIn, nameOK } from "./projects.js";
 import { readBucket, profile, match, summary, questions as bucketQs, readiness } from "./buckets.js";
@@ -21,11 +22,21 @@ const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 
 const st = {
   resume: null, job: null, bucket: null, minutes: store.pref("minutes", 30), style: store.pref("style", "realistic"), pace: store.pref("pace", "auto"), review: store.pref("review", false),
-  lang: store.pref("lang", "en"), persona: store.pref("persona", "meera"), round: store.pref("round", "auto"), voice: "", voicePicked: false,
+  lang: store.pref("lang", null), region: store.pref("region", null), locale: store.pref("locale", null), persona: store.pref("persona", null), round: store.pref("round", "auto"), voice: "", voicePicked: false,
   micOK: false, cam: false, brain: new Brain(), localRec: false
 };
-if (!LANGS[st.lang]) st.lang = "en";
-if (!PERSONAS[st.persona]) st.persona = "meera";
+// first visit: language, interviewers and accent from the browser's languages and time zone
+const guess = guessLocale();
+if (!LANGS[st.lang]) st.lang = guess.lang;
+// English can be either set (by where the visitor is); the other languages pick theirs
+if (!["india", "intl"].includes(st.region)) st.region = st.lang !== "en" ? LANGS[st.lang].region : PERSONAS[st.persona] ? PERSONAS[st.persona].set : guess.region;
+if (!st.locale) st.locale = guess.locale;
+if (!PERSONAS[st.persona] || PERSONAS[st.persona].set !== st.region) st.persona = counterpart(PERSONAS[st.persona] ? st.persona : "meera", st.region);
+applyUI(st.lang);
+setLexLang(st.lang);
+const accent = (lang) => (lang === "en" && st.region === "india" ? "en-IN" : st.locale);
+const recLang = (lang = st.lang) => speechLang(lang, "rec", accent(lang));
+const ttsLang = (lang = st.lang) => speechLang(lang, "tts", accent(lang));
 if (st.pace !== "own") st.pace = "auto";
 const persona = () => PERSONAS[st.persona];
 const badNames = []; // anything said that names a project from nowhere (should stay empty)
@@ -62,6 +73,23 @@ function route() {
   if (h2 && name !== "home") { h2.tabIndex = -1; h2.focus({ preventScroll: true }); }
 }
 window.addEventListener("hashchange", route);
+// the page's language changed: draw the screen that's open again, without moving focus or scroll
+function redraw() {
+  if (talking) return;
+  const [name, arg] = location.hash.replace(/^#\/?/, "").split(/[/?]/);
+  const open = VIEWS.find((v) => !$("v-" + v).hidden);
+  if (open === "home") drawHome();
+  if (open === "check") drawCheck();
+  if (open === "report") drawReport(name === "report" ? arg : undefined);
+  if (open === "history") drawHistory();
+}
+// the header language menu: same choice as the picker in setup
+{
+  const sel = $("ui-lang");
+  for (const [k, v] of Object.entries(LANGS)) { const o = el("option", null, v.label); o.value = k; o.lang = k === "hinglish" ? "en-IN" : k; sel.appendChild(o); }
+  sel.value = st.lang;
+  sel.addEventListener("change", () => setLang(sel.value, true));
+}
 document.addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) location.hash = g.dataset.go; });
 
 // ---------- start: resume ----------
@@ -75,8 +103,8 @@ file.addEventListener("change", () => { if (file.files[0]) useFile(file.files[0]
 $("paste-open").addEventListener("click", () => { $("paste").hidden = !$("paste").hidden; if (!$("paste").hidden) $("paste-t").focus(); });
 $("paste-go").addEventListener("click", () => {
   const t = $("paste-t").value.trim();
-  if (t.length < 80) return homeErr("That's too short to be a resume. Paste the whole text.");
-  setResume(parse(readText(t)), "Pasted text");
+  if (t.length < 80) return homeErr(ui("tooShort"));
+  setResume(parse(readText(t)), ui("pastedText"));
 });
 $("no-resume").addEventListener("click", () => { st.resume = null; st.noResume = true; location.hash = "#/setup"; });
 
@@ -84,15 +112,15 @@ function homeErr(m) { const e = $("home-err"); e.textContent = m; e.hidden = !m;
 async function useFile(f) {
   homeErr("");
   drop.classList.add("is-busy");
-  $("hero-bubble").textContent = "Reading it now…";
+  $("hero-bubble").textContent = ui("readingNow");
   pipState($("pip-hero"), "thinking");
   try {
     const R = parse(await readFile(f));
     if (R.text.length < 120) throw new Error("hardly any text could be read. If it's a scanned PDF, try the Word file or paste the text");
     setResume(R, f.name);
   } catch (err) {
-    homeErr("Couldn't read that file: " + err.message + ".");
-    $("hero-bubble").textContent = "Hmm, I couldn't read that one.";
+    homeErr(ui("cantRead", { x: err.message }));
+    $("hero-bubble").textContent = ui("couldntReadOne");
   } finally { drop.classList.remove("is-busy"); pipState($("pip-hero"), "idle"); }
 }
 function setResume(R, name, projects) {
@@ -115,10 +143,10 @@ function drawHome() {
   box.hidden = !last;
   if (!last) return;
   box.textContent = "";
-  box.append(el("span", null, "Last time: "), el("b", null, last.file || "your resume"), " ");
-  const b = el("button", "textbtn", "Use it again"); b.type = "button";
+  box.append(el("span", null, ui("lastTime")), el("b", null, last.file || ui("yourResumeLow")), " ");
+  const b = el("button", "textbtn", ui("useAgain")); b.type = "button";
   b.addEventListener("click", () => { const R = parse(readText(last.text)); R.kind = last.kind; setResume(R, last.file, last.projects); });
-  const x = el("button", "textbtn muted", "Forget it"); x.type = "button";
+  const x = el("button", "textbtn muted", ui("forget")); x.type = "button";
   x.addEventListener("click", () => { store.setPref("resume", null); drawHome(); });
   box.append(b, " · ", x);
 }
@@ -151,15 +179,15 @@ function fbAsk(type, replyType, ms = 6000) {
     for (const o of FB_ORIGINS) { try { window.opener.postMessage({ type }, o); } catch (e) {} }
   });
 }
-function fbFail() { const e = $("fb-err"); e.textContent = "Couldn't get it from Fledgeboard. Upload or paste it instead."; e.hidden = false; $("fb-use").disabled = false; $("fb-use").textContent = "Try again"; }
+function fbFail() { const e = $("fb-err"); e.textContent = ui("fbFail"); e.hidden = false; $("fb-use").disabled = false; $("fb-use").textContent = ui("tryAgain"); }
 $("fb-use").addEventListener("click", async () => {
-  $("fb-err").hidden = true; $("fb-use").disabled = true; $("fb-use").textContent = "Getting it…";
+  $("fb-err").hidden = true; $("fb-use").disabled = true; $("fb-use").textContent = ui("gettingIt");
   try {
     const d = await fbAsk("fbi:want-resume", "fbi:resume");
     const text = typeof d.text === "string" ? d.text.trim() : "";
     if (!text) return fbFail();
     $("fb-cv").hidden = true; fbCardCheck();
-    setResume(parse(readText(text)), "Your Fledgeboard resume");
+    setResume(parse(readText(text)), ui("fbResume"));
   } catch (e) { fbFail(); }
 });
 $("fb-no").addEventListener("click", () => { $("fb-cv").hidden = true; fbCardCheck(); });
@@ -169,26 +197,26 @@ function fbCardCheck() { if ($("fb-cv").hidden && $("fb-bk").hidden && !st.bucke
 const clean = (s, n = 200) => (typeof s === "string" ? s.slice(0, n) : "");
 async function askBuckets(pre) {
   const err = $("bk-err"), list = $("bk-list"), note = $("bk-t");
-  err.hidden = true; $("bk-use").disabled = true; note.textContent = "Asking Fledgeboard…";
+  err.hidden = true; $("bk-use").disabled = true; note.textContent = ui("askingFb");
   let data;
   try { data = await fbAsk("fbi:want-buckets", "fbi:buckets"); }
-  catch (e) { $("bk-use").disabled = false; note.textContent = ""; err.textContent = "Couldn't get your buckets from Fledgeboard. Is its tab still open?"; err.hidden = false; return; }
+  catch (e) { $("bk-use").disabled = false; note.textContent = ""; err.textContent = ui("bkFail"); err.hidden = false; return; }
   const buckets = (Array.isArray(data.buckets) ? data.buckets : []).slice(0, 50).map((b) => ({
-    id: String(b.id ?? "").slice(0, 80), name: clean(b.name, 80) || "Untitled bucket", made: b.made,
+    id: String(b.id ?? "").slice(0, 80), name: clean(b.name, 80) || ui("untitledBucket"), made: b.made,
     jobs: (Array.isArray(b.jobs) ? b.jobs : []).slice(0, 50).map((j) => ({ key: clean(j.key, 300), title: clean(j.title, 200), company: clean(j.company, 120), url: clean(j.url, 500), board: clean(j.board, 30), text: clean(j.text, 20000) })).filter((j) => j.key || j.text)
   })).filter((b, i, all) => b.jobs.length && b.id && all.findIndex((x) => x.id === b.id) === i);
   $("bk-use").disabled = false;
-  if (!buckets.length) { note.textContent = "There are no job buckets with jobs on Fledgeboard yet."; return; }
+  if (!buckets.length) { note.textContent = ui("bkNone"); return; }
   note.textContent = "";
   list.textContent = ""; list.hidden = false;
   buckets.forEach((b) => {
     const lab = el("label", "bk"), inp = el("input"); inp.type = "radio"; inp.name = "bk-pick"; inp.value = b.id;
     if (b.id === pre) inp.checked = true;
-    lab.append(inp, el("b", null, b.name), el("span", "muted", ` ${b.jobs.length} job${b.jobs.length > 1 ? "s" : ""}`));
+    lab.append(inp, el("b", null, b.name), el("span", "muted", " " + ui(b.jobs.length > 1 ? "nJobs" : "oneJob", { n: b.jobs.length })));
     list.appendChild(lab);
   });
-  const go = el("button", "btn", "Use this bucket"); go.type = "button";
-  go.addEventListener("click", () => { const c = list.querySelector("input:checked"); if (!c) { note.textContent = "Pick a bucket first."; return; } useBucket(buckets.find((b) => b.id === c.value)); });
+  const go = el("button", "btn", ui("useBucket")); go.type = "button";
+  go.addEventListener("click", () => { const c = list.querySelector("input:checked"); if (!c) { note.textContent = ui("pickBucket"); return; } useBucket(buckets.find((b) => b.id === c.value)); });
   list.appendChild(go);
   const p = buckets.find((b) => b.id === pre);
   if (p) useBucket(p);
@@ -196,12 +224,12 @@ async function askBuckets(pre) {
 async function useBucket(b) {
   const note = $("bk-t");
   $("bk-err").hidden = true;
-  note.textContent = `Reading the jobs in “${b.name}”…`;
-  const read = await readBucket(b, { onProgress: (d, n) => (note.textContent = `Reading ${d} of ${n} jobs…`) });
+  note.textContent = ui("readingBucket", { x: b.name });
+  const read = await readBucket(b, { onProgress: (d, n) => (note.textContent = ui("readingNofM", { d, n })) });
   const usable = read.jobs.filter((j) => j.text || j.title);
-  if (!usable.length) { note.textContent = ""; const e = $("bk-err"); e.textContent = "None of the jobs in that bucket could be read. Try another bucket, or add a job on the setup screen."; e.hidden = false; return; }
+  if (!usable.length) { note.textContent = ""; const e = $("bk-err"); e.textContent = ui("bkUnreadable"); e.hidden = false; return; }
   st.bucket = { id: b.id, name: b.name, jobs: usable, total: read.total, prof: profile(usable) };
-  note.textContent = `Using “${b.name}”: ${usable.length} job${usable.length > 1 ? "s" : ""} read${read.total > usable.length ? ` of ${read.total}` : ""}${read.failed ? `, ${read.failed} couldn't be opened` : ""}. Now add your resume, or practise without one.`;
+  note.textContent = ui(usable.length > 1 ? "bkUsingN" : "bkUsing1", { x: b.name, n: usable.length }) + (read.total > usable.length ? " " + ui("bkOfTotal", { n: read.total }) : "") + (read.failed ? " " + ui("bkFailed", { n: read.failed }) : "") + " " + ui("bkNext");
   $("bk-list").hidden = true;
   if (!$("role").value && st.bucket.prof.familyName) $("role").value = st.bucket.prof.familyName;
 }
@@ -209,25 +237,25 @@ if (fromFb && preBucket) askBuckets(preBucket);
 
 // ---------- what was understood: projects ----------
 function drawCheck() {
-  const R = st.resume, c = checkResume(R);
-  $("cv-name").textContent = R.name || R.file || "Your resume";
-  $("cv-meta").textContent = `· ${R.file || ""}${R.pages ? ` · ${R.pages} page${R.pages > 1 ? "s" : ""}` : ""}`;
+  const R = st.resume, c = checkResume(R, st.lang);
+  $("cv-name").textContent = R.name || R.file || ui("yourResume");
+  $("cv-meta").textContent = "· " + (R.file || "") + (R.pages ? " · " + ui(R.pages > 1 ? "nPages" : "onePage", { n: R.pages }) : "");
   const ul = $("cv-notes"); ul.textContent = "";
   for (const n of c.notes) ul.appendChild(el("li", n.good ? "ok" : n.bad ? "bad" : "warn", n.t));
   drawProjects();
   const tp = $("cv-topics"); tp.textContent = "";
   for (const s of R.sections) if (s.key === "experience") for (const e of s.entries) if (!e.project && (e.title || e.org)) { const li = el("li"); li.append(el("span", "muted", s.title), el("b", null, [e.title, e.org].filter(Boolean).join(" · "))); tp.appendChild(li); }
-  if (R.skills.length) { const li = el("li"); li.append(el("span", "muted", "Skills"), el("b", null, R.skills.slice(0, 10).join(", "))); tp.appendChild(li); }
-  if (!tp.childNodes.length) tp.appendChild(el("li", "muted", "Nothing else to go on."));
+  if (R.skills.length) { const li = el("li"); li.append(el("span", "muted", ui("skills")), el("b", null, R.skills.slice(0, 10).join(", "))); tp.appendChild(li); }
+  if (!tp.childNodes.length) tp.appendChild(el("li", "muted", ui("nothingElse")));
 }
 function saveProjects() { const last = store.pref("resume", null); if (last) { last.projects = st.resume.projects; store.setPref("resume", last); } }
 function drawProjects() {
   const ps = st.resume.projects || [], ul = $("cv-projects"); ul.textContent = "";
-  if (!ps.length) ul.appendChild(el("li", "muted", "No projects were found. Add one below, or the interview will use your other experience."));
+  if (!ps.length) ul.appendChild(el("li", "muted", ui("noProjects")));
   ps.forEach((p, i) => {
     const li = el("li", "proj" + (p.unnamed ? " is-unnamed" : ""));
-    const name = el("input", "proj__name"); name.value = p.name; name.placeholder = "Name this project"; name.setAttribute("aria-label", p.unnamed ? "Name for an unnamed project" : "Project name");
-    const stack = el("input", "proj__stack"); stack.value = p.stack.join(", "); stack.placeholder = "Stack, e.g. Go, React"; stack.setAttribute("aria-label", "Stack for " + (p.name || "this project"));
+    const name = el("input", "proj__name"); name.value = p.name; name.placeholder = ui("projNamePh"); name.setAttribute("aria-label", p.unnamed ? ui("alProjUnnamed") : ui("alProjName"));
+    const stack = el("input", "proj__stack"); stack.value = p.stack.join(", "); stack.placeholder = ui("projStackPh"); stack.setAttribute("aria-label", ui("alProjStack", { x: p.name || w("thatProject", st.lang) }));
     name.addEventListener("change", () => { const v = name.value.trim(); if (v) { p.name = v; p.unnamed = false; p.added = true; li.classList.remove("is-unnamed"); } saveProjects(); });
     stack.addEventListener("change", () => { p.stack = stack.value.split(/\s*,\s*/).filter(Boolean); saveProjects(); });
     const meta = el("div", "proj__meta");
@@ -271,11 +299,11 @@ function seg(id, value, onPick) {
   return set;
 }
 function drawPersonas() {
-  const box = $("personas"); box.textContent = "";
-  for (const p of Object.values(PERSONAS)) {
+  const old = $("personas"), box = old.cloneNode(false); old.replaceWith(box);
+  for (const p of SETS[st.region].map((id) => PERSONAS[id])) {
     const b = el("button", "persona"); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = p.id;
     const f = el("span", "face face--mini"); mountFace(f, p.id);
-    const t = el("span", "persona__t"); t.append(el("b", null, p.name), el("span", "muted", p.role.en), el("span", "persona__blurb", p.blurb));
+    const t = el("span", "persona__t"); t.append(el("b", null, p.name), el("span", "muted", pText(p, "role", st.lang)), el("span", "persona__blurb", pText(p, "blurb", st.lang)));
     b.append(f, t); box.appendChild(b);
   }
   return seg("personas", st.persona, (v) => { st.persona = v; store.setPref("persona", v); st.voicePicked = false; paintPersona(); fillVoices(); drawPlan(); });
@@ -283,26 +311,74 @@ function drawPersonas() {
 function paintPersona() {
   const p = persona();
   mountFace($("face-setup"), p.id);
-  $("who-name").textContent = p.name; $("who-role").textContent = p.role.en;
+  $("who-name").textContent = p.name; $("who-role").textContent = pText(p, "role", st.lang);
 }
 function setPace(v) {
   st.pace = v === "own" ? "own" : "auto"; store.setPref("pace", st.pace);
   if (setPaceSeg) setPaceSeg(st.pace);
-  $("t-pace").textContent = st.pace === "auto" ? "Natural" : "Own pace";
-  $("t-pace").title = st.pace === "auto" ? "Natural conversation: replies when you finish. Click to switch to your own pace." : "Own pace: the next question comes when you press Done. Click to switch to natural conversation.";
+  $("t-pace").textContent = st.pace === "auto" ? ui("naturalShort") : ui("ownShort");
+  $("t-pace").title = st.pace === "auto" ? ui("paceTitleAuto") : ui("paceTitleOwn");
   hideCue();
   if (talking && phase === "listening") setState(typed ? "idle" : "listening", listenLabel());
+}
+// Europe: a recruiter screen also asks about notice period, work permit and languages
+const isEU = () => ["de", "fr"].includes(st.lang) || (st.lang === "es" && !/^es-(?!es)/i.test(st.locale || "")) || /^en-(gb|ie)$|^(de|fr|nl|it|pl|sv|da|fi|nb|cs|ro|hu|el)\b|^(es-es|pt-pt)$/i.test(st.locale || "");
+function fillRoles() {
+  const dl = $("roles"); dl.textContent = "";
+  Object.keys(ROLES).forEach((k) => { const o = el("option"); o.value = roleName(k, st.lang); dl.appendChild(o); });
+}
+// the campus / service-company round only for India, or if it's already picked
+function fillRounds() {
+  const rs = $("round"); rs.textContent = "";
+  for (const k of ROUNDS) { if (INDIA_ROUNDS.has(k) && st.region !== "india" && st.round !== k) continue; const o = el("option", null, ui("round_" + k)); o.value = k; rs.appendChild(o); }
+  rs.value = [...rs.options].some((o) => o.value === st.round) ? st.round : "auto";
+}
+// the language: the setup picker and the header menu are one choice
+function drawLangs() {
+  const g = $("lang");
+  if (g.querySelector("button")) return;
+  for (const [k, v] of Object.entries(LANGS)) {
+    const b = el("button", null, v.label); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = k;
+    b.lang = k === "hinglish" ? "en-IN" : k; if (k === "hinglish") b.title = ui("langHintHinglish");
+    g.appendChild(b);
+  }
+  seg("lang", st.lang, (v) => setLang(v, true));
+}
+function setLang(v, manual) {
+  if (!LANGS[v]) return;
+  if (talking) { $("ui-lang").value = st.lang; return; }
+  st.lang = v; setLexLang(v);
+  if (manual) store.setPref("lang", v);
+  // Hindi and Hinglish bring the Indian interviewers, the European languages the international ones
+  const want = LANGS[v].region === "india" ? "india" : v === "en" ? st.region : "intl";
+  if (want !== st.region) setRegion(want, false);
+  applyUI(v);
+  $("ui-lang").value = v;
+  $("lang").querySelectorAll("button").forEach((b) => { const on = b.dataset.v === v; b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; });
+  st.voicePicked = false;
+  if (setupReady) { fillRoles(); fillRounds(); drawSets(); drawPersonas(); paintPersona(); fillVoices(); drawPlan(); recOptions(); setPace(st.pace); tiers(); }
+  redraw();
+}
+function setRegion(r, manual) {
+  st.region = r; store.setPref("region", r);
+  st.persona = counterpart(st.persona, r); store.setPref("persona", st.persona);
+  st.voicePicked = false;
+  if (manual && setupReady) { fillRounds(); drawSets(); drawPersonas(); paintPersona(); fillVoices(); drawPlan(); recOptions(); }
+}
+function drawSets() {
+  const old = $("sets"), g = old.cloneNode(false); old.replaceWith(g);
+  for (const k of ["intl", "india"]) { const b = el("button", null, ui(k === "india" ? "setIndia" : "setIntl")); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = k; g.appendChild(b); }
+  // the picker is drawn again on a change: keep keyboard focus on it
+  seg("sets", st.region, (v) => { const had = g.contains(document.activeElement); setRegion(v, true); if (had) setTimeout(() => { const on = $("sets").querySelector('[aria-checked="true"]'); if (on) on.focus(); }); });
 }
 async function drawSetup() {
   $("setup-back").onclick = () => (location.hash = st.resume ? "#/check" : "#/");
   if (!setupReady) {
     setupReady = true;
-    const dl = $("roles"); Object.values(ROLES).forEach((x) => { const o = el("option"); o.value = x; dl.appendChild(o); });
-    const rs = $("round"); for (const [k, v] of Object.entries(ROUNDS)) { const o = el("option", null, v); o.value = k; rs.appendChild(o); }
-    rs.value = ROUNDS[st.round] ? st.round : "auto";
-    rs.addEventListener("change", () => { st.round = rs.value; store.setPref("round", st.round); drawPlan(); });
-    drawPersonas(); paintPersona();
-    seg("lang", st.lang, (v) => { st.lang = v; store.setPref("lang", v); st.voicePicked = false; fillVoices(); drawPlan(); recOptions(); });
+    fillRoles(); fillRounds();
+    $("round").addEventListener("change", () => { st.round = $("round").value; store.setPref("round", st.round); drawPlan(); });
+    drawSets(); drawPersonas(); paintPersona();
+    drawLangs();
     seg("len", st.minutes, (v) => { st.minutes = +v; store.setPref("minutes", st.minutes); drawPlan(); });
     seg("style", st.style, (v) => { st.style = v; store.setPref("style", v); drawPlan(); });
     setPaceSeg = seg("pace", st.pace, (v) => { setPace(v); drawPlan(); });
@@ -316,7 +392,7 @@ async function drawSetup() {
     $("voice").addEventListener("change", () => { st.voice = $("voice").value; st.voicePicked = true; });
     $("voice-test").addEventListener("click", () => {
       const f = $("face-setup"), p = persona();
-      speak(p.intro[st.lang] + " " + say("smalltalk", st.lang), { voiceName: st.voice, lang: st.lang, onStart: () => faceState(f, "talking"), onEnd: () => faceState(f, "idle"), onWord: () => faceWord(f) });
+      speak(pText(p, "intro", st.lang) + " " + say("smalltalk", st.lang), { voiceName: st.voice, lang: st.lang, locale: ttsLang(), onStart: () => faceState(f, "talking"), onEnd: () => faceState(f, "idle"), onWord: () => faceWord(f) });
     });
     $("mic-btn").addEventListener("click", askMic);
     $("mic-test").addEventListener("click", micCheck);
@@ -324,7 +400,7 @@ async function drawSetup() {
       st.cam = $("cam").checked;
       if (st.cam) {
         try { const s = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" } }); s.getTracks().forEach((t) => t.stop()); }
-        catch (e) { st.cam = false; $("cam").checked = false; toast("The camera isn't available. You can practise without it."); }
+        catch (e) { st.cam = false; $("cam").checked = false; toast(ui("noCam")); }
       }
     });
     holdButton($("start"), startInterview);
@@ -336,26 +412,26 @@ async function drawSetup() {
     });
     const key = sessionStorage.getItem("fbi_job");
     if (key) { $("job-link").value = key; $("jobbox").open = true; readJobLink(); }
-    if (!canListen) $("mic-t").textContent = "This browser can't turn speech into text (Firefox can't). You'll type your answers; the interviewer still speaks.";
+    if (!canListen) $("mic-t").textContent = ui("noSTT");
     tiers(); recOptions();
   }
   drawPlan();
 }
 function fillVoices() {
-  const sel = $("voice"), p = persona(), tts = LANGS[st.lang].tts;
+  const sel = $("voice"), p = persona(), tts = ttsLang();
   const vs = rankVoices(allVoices(), { lang: tts, gender: p.gender });
   sel.textContent = "";
   vs.forEach((v) => {
-    const g = genderOf(v), where = v.localService === false ? " · online: sends the interviewer's lines to " + (/google/i.test(v.name) ? "Google" : /microsoft/i.test(v.name) ? "Microsoft" : "a speech service") : "";
-    const o = el("option", null, `${v.name.replace(/^(Microsoft|Google)\s*/, "").replace(/\s*-\s*.*$/, "")}${isNatural(v) ? " (natural)" : ""} · ${v.lang}${g ? " · " + (g === "f" ? "female" : "male") : ""}${where}`);
+    const where = v.localService === false ? " · " + ui("online") + " (" + (/google/i.test(v.name) ? "Google" : /microsoft/i.test(v.name) ? "Microsoft" : "…") + ")" : "";
+    const o = el("option", null, `${v.name.replace(/^(Microsoft|Google)\s*/, "").replace(/\s*Online \(Natural\)/, "").replace(/\s*-\s*.*$/, "")}${isNatural(v) ? " · " + ui("voiceNatural") : ""} · ${v.lang}${where}`);
     o.value = v.name; sel.appendChild(o);
   });
   sel.hidden = !vs.length;
   if (!st.voicePicked || !vs.some((v) => v.name === st.voice)) st.voice = vs[0] ? vs[0].name : "";
   sel.value = st.voice;
   const hintEl = $("voice-hint");
-  if (!vs.length && canSpeak) { hintEl.textContent = st.lang === "hi" ? "This browser has no Hindi voice, so questions will show on screen only. Microsoft Edge has natural Hindi voices." : "This browser has no voice for this language. Questions will show on screen."; hintEl.hidden = false; }
-  else if (wantEdge(allVoices(), tts) && !isEdge()) { hintEl.textContent = "For the most natural Indian voice, open this in Microsoft Edge."; hintEl.hidden = false; }
+  if (!vs.length && canSpeak) { hintEl.textContent = ui("noVoiceLang", { x: LANGS[st.lang].label }); hintEl.hidden = false; }
+  else if (wantEdge(allVoices(), tts) && !isEdge()) { hintEl.textContent = ui("voiceHintEdge", { x: LANGS[st.lang].label }); hintEl.hidden = false; }
   else hintEl.hidden = true;
   $("voice-test").disabled = !vs.length;
 }
@@ -363,12 +439,12 @@ function fillVoices() {
 async function recOptions() {
   const box = $("rec-opts"); box.textContent = "";
   if (!canListen) return;
-  const lang = LANGS[st.lang].rec, s = await localStatus(lang);
+  const lang = recLang(), s = await localStatus(lang);
   st.localRec = s === "available";
-  if (s === "available") box.appendChild(el("p", "fine", "Speech is turned into text on this device: private, and works offline."));
+  if (s === "available") box.appendChild(el("p", "fine", ui("recLocalOn")));
   else if (s === "downloadable" || s === "downloading") {
-    const b = el("button", "textbtn", "Turn speech into text on this device (downloads once)"); b.type = "button";
-    b.addEventListener("click", async () => { b.disabled = true; b.textContent = "Downloading…"; const ok = await installLocal(lang); st.localRec = ok && (await localStatus(lang)) === "available"; b.replaceWith(el("p", "fine", st.localRec ? "On-device speech recognition is on." : "It couldn't be installed; the browser's online service is used instead.")); });
+    const b = el("button", "textbtn", ui("recLocalGet")); b.type = "button";
+    b.addEventListener("click", async () => { b.disabled = true; b.textContent = ui("downloading"); const ok = await installLocal(lang); st.localRec = ok && (await localStatus(lang)) === "available"; b.replaceWith(el("p", "fine", st.localRec ? ui("recLocalDone") : ui("recLocalFail"))); });
     box.appendChild(b);
   }
 }
@@ -378,9 +454,9 @@ async function askMic() {
     await openMic();
     st.micOK = true;
     $("row-mic").classList.add("is-ok"); $("row-mic").classList.remove("is-bad");
-    b.textContent = "Allowed"; b.disabled = true;
+    b.textContent = ui("allowed"); b.disabled = true;
     $("mic-test").hidden = !canListen;
-    $("mic-t").textContent = canListen ? "Allowed. Try the 5-second test to check it hears you." : "Allowed, but this browser can't turn speech into text. You'll type your answers.";
+    $("mic-t").textContent = canListen ? ui("micAllowed") : ui("micAllowedNoSTT");
     $("meter").hidden = false;
     if (stopMeter) stopMeter();
     stopMeter = micLevel((v) => { $("meter").style.setProperty("--lvl", v); faceLevel($("face-setup"), v); });
@@ -392,32 +468,32 @@ async function askMic() {
 }
 function micHelp(err) {
   const ua = navigator.userAgent;
-  if (err === "audio-capture") return "No microphone was found. Plug one in or check your system settings, or type your answers.";
-  if (err === "network") return "Speech recognition needs the internet in this browser. Check your connection, turn on on-device recognition if offered, or type your answers.";
-  if (err === "language-not-supported") return "This browser can't recognise this language. Try English or Hinglish, or type your answers.";
-  if (/Edg\//.test(ua)) return "The microphone is blocked. Click the lock icon in the address bar, set Microphone to Allow, and reload. Or type your answers.";
-  if (/Chrome\//.test(ua)) return "The microphone is blocked. Click the icon at the left of the address bar, allow the microphone, and reload. Or type your answers.";
-  if (/Safari\//.test(ua)) return "The microphone is blocked. In Safari, open Settings for This Website and allow the microphone, then reload. Or type your answers.";
-  return "The microphone is blocked. Allow it in your browser's site settings and reload, or type your answers.";
+  if (err === "audio-capture") return ui("micNone");
+  if (err === "network") return ui("micNetwork");
+  if (err === "language-not-supported") return ui("micLangUnsupported");
+  if (/Edg\//.test(ua)) return ui("micBlockedEdge");
+  if (/Chrome\//.test(ua)) return ui("micBlockedChrome");
+  if (/Safari\//.test(ua)) return ui("micBlockedSafari");
+  return ui("micBlocked");
 }
 // a 5-second check: the level, and the words heard
 async function micCheck() {
   const b = $("mic-test"), heard = $("heard");
-  b.disabled = true; heard.hidden = false; heard.textContent = "Say something like: \"I built a project in React\"…";
+  b.disabled = true; heard.hidden = false; heard.textContent = ui("saySomething");
   const levels = [];
   const stopL = micLevel((v) => { levels.push(v); $("meter").style.setProperty("--lvl", v); });
-  const l = new Listener({ lang: LANGS[st.lang].rec, terms: biasTerms(), local: st.localRec, onText: (t) => (heard.textContent = "Heard: " + t), onError: (e) => (heard.textContent = micHelp(e)) });
+  const l = new Listener({ lang: recLang(), terms: biasTerms(), local: st.localRec, onText: (tx) => (heard.textContent = ui("heard", { x: tx })), onError: (e) => (heard.textContent = micHelp(e)) });
   l.start();
   await wait(5000);
   const text = l.stop(); stopL();
   if (stopMeter) { stopMeter(); stopMeter = micLevel((v) => $("meter").style.setProperty("--lvl", v)); }
   const sorted = levels.slice().sort((a, c) => a - c), med = sorted[Math.floor(sorted.length / 2)] || 0, floor = sorted[Math.floor(sorted.length * 0.1)] || 0;
-  let verdict = text ? "Heard: " + text + "." : "Nothing was recognised.";
-  if (floor > 0.2) verdict += " It's noisy where you are; a quieter spot or headphones with a mic will help.";
-  else if (med < 0.03) verdict += " Your microphone is very quiet. Move closer or turn the input volume up.";
-  else if (text) verdict += " Sounds good.";
+  let verdict = text ? ui("heardEnd", { x: text }) : ui("heardNothing");
+  if (floor > 0.2) verdict += " " + ui("micNoisy");
+  else if (med < 0.03) verdict += " " + ui("micQuiet");
+  else if (text) verdict += " " + ui("micGood");
   heard.textContent = verdict;
-  b.disabled = false; b.textContent = "Test again";
+  b.disabled = false; b.textContent = ui("testAgain");
 }
 // words to help recognition: project names, company, skills, the bucket's skills, common tech
 function biasTerms() {
@@ -458,21 +534,21 @@ async function readJobLink() {
     else if ((m = v.match(/jobs\.ashbyhq\.com\/([\w.%-]+)\/([\w-]{20,})/))) key = `ashby/${decodeSafe(m[1])}/${m[2]}`;
     else if (/^(greenhouse|lever|ashby)\//.test(v)) key = v;
   }
-  if (!key) { $("job-t").textContent = "That link isn't one that can be read here. Paste the description below instead."; return; }
-  $("job-t").textContent = "Reading the job…";
+  if (!key) { $("job-t").textContent = ui("jobLinkBad"); return; }
+  $("job-t").textContent = ui("readingJob");
   try {
     st.job = await fetchJob(key);
     sessionStorage.setItem("fbi_job", key);
     if (!$("role").value || roleOf($("role").value) === "general") $("role").value = st.job.title;
     if (!$("company").value && st.job.company) $("company").value = st.job.company;
     jobNote(); drawPlan();
-  } catch (e) { $("job-t").textContent = "Couldn't read that job: " + e.message + ". Paste the description instead."; }
+  } catch (e) { $("job-t").textContent = ui("jobFail", { x: e.message }); }
 }
 function jobNote() {
   const j = st.job;
   if (!j) { $("job-t").textContent = ""; return; }
   const sk = jobSkills(j.text);
-  $("job-t").textContent = (j.title ? `${j.title}${j.company ? " at " + j.company : ""}. ` : "Job description added. ") + (sk.length ? `It asks for ${sk.slice(0, 6).join(", ")}.` : "");
+  $("job-t").textContent = (j.title ? (j.company ? ui("jobAt", { x: j.title, y: j.company }) : j.title + ".") + " " : ui("jobAdded") + " ") + (sk.length ? ui("jobAsks", { x: sk.slice(0, 6).join(", ") }) : "");
 }
 // the bucket in use: a Fledgeboard bucket, or the one job as a bucket of one
 function activeBucket() {
@@ -486,56 +562,56 @@ function drawPlan() {
   const role = roleOf($("role").value || (st.job && st.job.title) || "");
   const co = $("company").value.trim() || (st.job && st.job.company) || "";
   const bk = activeBucket();
-  const rnd = st.round === "auto" ? roundFor({ job: bk ? bucketJob(bk) : st.job, company: co, role, persona: persona() }) : st.round;
+  const rnd = st.round === "auto" ? roundFor({ job: bk ? bucketJob(bk) : st.job, company: co, role, persona: persona(), region: st.region }) : st.round;
   const ol = $("plan"); ol.textContent = "";
   const p = persona(), np = st.resume && st.resume.projects ? st.resume.projects.length : 0;
-  const first = st.bucket ? `Questions from what the ${st.bucket.jobs.length} jobs in “${st.bucket.name}” keep asking for${st.resume ? ", matched against your resume" : ""}, in the style these roles usually ask.`
-    : st.job && st.resume ? "Questions from this job's posting and your resume, in the style this kind of company usually asks."
-    : `${ROUNDS[rnd]} style, about ${st.minutes} minutes${np ? `, starting from your ${np} project${np > 1 ? "s" : ""}` : st.resume ? ", from your resume" : ""}${co && !st.job ? ", for " + co : ""}.`;
-  [first, `${p.name} cross-questions each answer until it's clear, gives a hint if you're stuck, then moves on, like a real interviewer.`,
-    `In ${LANGS[st.lang].label}. ${canListen ? (st.pace === "auto" ? "Speak naturally; the interviewer replies when you finish." : "Speak at your own pace; press Done when you've finished.") : "Type your answers; the questions are read out."}`,
-    "Then a report: each question's thread, where you were strong, and what to fix."].forEach((t) => ol.appendChild(el("li", null, t)));
+  const first = st.bucket ? ui(st.resume ? "planBucketCv" : "planBucket", { n: st.bucket.jobs.length, x: st.bucket.name })
+    : st.job && st.resume ? ui("planJob")
+    : ui("planRound", { x: ui("round_" + rnd), n: st.minutes }) + (np ? " " + (np > 1 ? ui("planProjects", { n: np }) : ui("planProject")) : st.resume ? " " + ui("planFromCv") : "") + (co && !st.job ? " " + ui("planFor", { x: co }) : "");
+  [first, ui("planCross", { name: p.name }),
+    ui("planIn", { x: LANGS[st.lang].label }) + " " + (canListen ? (st.pace === "auto" ? ui("speakNatural") : ui("speakOwn")) : ui("typeRead")),
+    ui("planReport")].forEach((t) => ol.appendChild(el("li", null, t)));
   // what this interview will cover
   const cov = $("cover");
   cov.hidden = !bk;
   if (bk) {
-    $("cover-name").textContent = bk.single ? bk.name : `“${bk.name}”, ${bk.jobs.length} job${bk.jobs.length > 1 ? "s" : ""}`;
+    $("cover-name").textContent = bk.single ? bk.name : ui(bk.jobs.length > 1 ? "coverJobsN" : "coverJobs1", { x: bk.name, n: bk.jobs.length });
     const ul = $("cover-list"); ul.textContent = "";
     summary(bk.prof, match(bk.prof, st.resume), st.lang, !!st.resume).forEach((t) => ul.appendChild(el("li", null, t)));
-    if (!ul.childNodes.length) ul.appendChild(el("li", "muted", "These postings don't name specific skills, so the questions follow the role."));
+    if (!ul.childNodes.length) ul.appendChild(el("li", "muted", ui("coverNone")));
   }
 }
 // which interviewer runs: honest about it
 async function tiers() {
   const now = $("tier-now"), opts = $("tier-opts");
-  const paint = () => { now.textContent = ""; now.append(el("span", "tier__dot t" + st.brain.tier), " Brain: ", el("b", null, st.brain.name)); };
+  const paint = () => { now.textContent = ""; now.append(el("span", "tier__dot t" + st.brain.tier), " " + ui("brain") + " ", el("b", null, st.brain.name)); };
   paint();
   const [b, g, cached] = await Promise.all([builtIn(), gpu(), modelCached()]);
   opts.textContent = "";
   const cfg = () => ({ style: st.style, lang: st.lang, persona: persona() });
   if (b === "available") {
-    const x = el("button", "textbtn", "Use Chrome's built-in AI for smarter cross-questions"); x.type = "button";
+    const x = el("button", "textbtn", ui("useChromeAI")); x.type = "button";
     x.addEventListener("click", async () => {
-      x.disabled = true; x.textContent = "Starting…";
-      try { await st.brain.useBuiltIn(cfg()); paint(); x.remove(); toast("Chrome's on-device AI is on. It runs on your computer."); }
-      catch (e) { x.textContent = "Chrome's AI couldn't start"; }
+      x.disabled = true; x.textContent = ui("starting");
+      try { await st.brain.useBuiltIn(cfg()); paint(); x.remove(); toast(ui("chromeAIOn")); }
+      catch (e) { x.textContent = ui("chromeAIFail"); }
     });
     opts.appendChild(x);
   }
   if (g && st.brain.tier < 3) {
-    const x = el("button", "textbtn", cached ? "Use the on-device AI (already downloaded)" : "Use a stronger on-device AI (downloads about 1 GB once)"); x.type = "button";
+    const x = el("button", "textbtn", cached ? ui("useLLMCached") : ui("useLLM")); x.type = "button";
     const bar = el("div", "dlbar"); bar.hidden = true; const fill = el("i"); bar.appendChild(fill);
     const note = el("p", "fine"); note.setAttribute("role", "status");
     x.addEventListener("click", async () => {
-      x.disabled = true; bar.hidden = false; note.textContent = "Preparing…";
+      x.disabled = true; bar.hidden = false; note.textContent = ui("preparing");
       try {
         await st.brain.useWebLLM(cfg(), (p) => { fill.style.width = Math.round((p.progress || 0) * 100) + "%"; note.textContent = (p.text || "").replace(/\[.*?\]\s*/, "").slice(0, 120); });
-        paint(); x.remove(); bar.remove(); note.textContent = "Ready. It runs on your device; nothing is sent anywhere.";
-      } catch (e) { x.disabled = false; bar.hidden = true; note.textContent = "It couldn't start: " + (e.message || e) + ". The interview works without it."; }
+        paint(); x.remove(); bar.remove(); note.textContent = ui("llmReady");
+      } catch (e) { x.disabled = false; bar.hidden = true; note.textContent = ui("llmFail", { x: e.message || e }); }
     });
     opts.append(x, bar, note);
   }
-  if (!opts.childNodes.length) opts.appendChild(el("p", "fine", "Rules decide the cross-questions here: from your projects, the job and what you say. Chrome or Edge on a computer can add an on-device AI."));
+  if (!opts.childNodes.length) opts.appendChild(el("p", "fine", ui("rulesOnly")));
 }
 
 // ---------- the interview ----------
@@ -545,9 +621,10 @@ let listenAt = 0, thinkUntil = 0, checkedIn = false, stopAsked = false, responde
 let pendingCarry = null, endT = 0, voiceAt = 0, noiseFloor = 0.05, revived = [], bargeL = null, lastIntent = "";
 const kept = {}, writing = new Set();
 const face = () => $("face-talk");
-const CUE = 1100; // the "Got it…" ring before an automatic end
+const CUE = 1100; // the ui("gotItShort") ring before an automatic end
 
 async function startInterview() {
+  $("ui-lang").disabled = true;
   if (talking || starting) return;
   starting = true;
   try { await begin(); } finally { starting = false; }
@@ -567,11 +644,11 @@ async function begin() {
     const bk = activeBucket();
     bkInfo = { name: bk.name, n: 1, single: true, match: slimMatch(match(bk.prof, st.resume)) };
   }
-  P = plan({ resume: st.resume, role, job: st.bucket ? bucketJob(st.bucket) : st.job, company, minutes: st.minutes, style: st.style, lang: st.lang, persona: p, round: st.round, bucket });
+  P = plan({ resume: st.resume, role, job: st.bucket ? bucketJob(st.bucket) : st.job, company, minutes: st.minutes, style: st.style, lang: st.lang, persona: p, round: st.round, bucket, region: st.region, eu: isEU() });
   S = {
     id: "s" + Date.now().toString(36), started: Date.now(), minutes: st.minutes, style: st.style, lang: st.lang, langName: LANGS[st.lang].label,
-    persona: p.id, personaName: p.name, round: P.round, roundName: ROUNDS[P.round], company, pace: st.pace,
-    roleName: roleText || ROLES[role], job: st.job ? { title: st.job.title, company: st.job.company, text: st.job.text.slice(0, 6000), key: st.job.key } : null,
+    persona: p.id, personaName: p.name, round: P.round, roundName: ui("round_" + P.round), company, pace: st.pace, region: st.region,
+    roleName: roleText || roleName(role, st.lang), job: st.job ? { title: st.job.title, company: st.job.company, text: st.job.text.slice(0, 6000), key: st.job.key } : null,
     bucket: bkInfo, resumeName: st.resume ? st.resume.file : "", tierName: st.brain.name, turns: [], threads: [], ended: 0
   };
   await st.brain.configure({ style: st.style, lang: st.lang, persona: p });
@@ -583,7 +660,7 @@ async function begin() {
   location.hash = "#/talk";
   for (const v of VIEWS) $("v-" + v).hidden = v !== "talk";
   mountFace(face(), p.id);
-  $("t-name").textContent = p.name; $("t-role").textContent = p.role[st.lang] || p.role.en;
+  $("t-name").textContent = p.name; $("t-role").textContent = pText(p, "role", st.lang);
   $("t-tier").textContent = st.brain.name;
   setPace(st.pace);
   setMode(typed);
@@ -595,8 +672,8 @@ async function begin() {
   clearInterval(clock); clock = setInterval(tickClock, 500); tickClock();
   clearInterval(endT); endT = setInterval(endTick, 150);
   window.addEventListener("beforeunload", unloadGuard);
-  if (!rankVoices(allVoices(), { lang: LANGS[S.lang].tts }).length && canSpeak) toast(S.lang === "hi" ? "No Hindi voice in this browser: read the questions on screen. Edge has natural Hindi voices." : "No voice for this language here: read the questions on screen.", 6000);
-  askMain(0, p.intro[S.lang] || p.intro.en);
+  if (!rankVoices(allVoices(), { lang: ttsLang(S.lang) }).length && canSpeak) toast(ui("noVoiceToast", { x: LANGS[S.lang].label }), 6000);
+  askMain(0, pText(p, "intro", S.lang));
 }
 function unloadGuard(e) { if (talking) { e.preventDefault(); e.returnValue = ""; } }
 function left() { return S.minutes * 60 - (performance.now() - startedAt) / 1000; }
@@ -606,8 +683,8 @@ function tickClock() {
   $("t-time").classList.toggle("is-low", l < 120);
   if (l <= 0 && talking && !timeUpShown) {
     timeUpShown = true;
-    toast("Time's up. Finish this answer and we'll wrap up.");
-    if (phase === "listening") $("t-state").textContent = "Time's up: finish this answer.";
+    toast(ui("timeUpToast"));
+    if (phase === "listening") $("t-state").textContent = ui("timeUpState");
   }
 }
 // the mic level: the face reacts; a voice-like level (well above the room's
@@ -622,7 +699,7 @@ function setMode(type) {
   if (type) stopBarge();
   $("typebox").hidden = !type;
   $("t-said").hidden = type;
-  $("t-mode").textContent = type ? "Speak instead" : "Type instead";
+  $("t-mode").textContent = type ? ui("speakInstead") : ui("typeInstead");
   $("t-mode").hidden = type && !(canListen && st.micOK);
   hideCue();
   if (type) { stopListening(); if (phase === "listening") { setState("idle", listenLabel()); setTimeout(() => $("t-type").focus(), 50); } }
@@ -631,9 +708,9 @@ function setMode(type) {
 function setState(s, label) { faceState(face(), s); $("t-state").textContent = label; if (s !== "listening") faceLevel(face(), 0); }
 const persp = (s) => forPersona(s, S.lang, persona());
 function listenLabel() {
-  if (timeUpShown) return "Time's up: finish this answer.";
-  if (typed) return "Your turn: type your answer, then press Done.";
-  return st.pace === "auto" ? "Listening. Pause to think anytime." : "Listening. Press Done when you've finished.";
+  if (timeUpShown) return ui("timeUpState");
+  if (typed) return ui("yourTurnType");
+  return st.pace === "auto" ? ui("listeningAuto") : ui("listeningOwn");
 }
 const allowed = () => { const a = allowedNames({ resume: st.resume, job: S.job, company: S.company, said: S.turns.filter((t) => t.who === "you").map((t) => t.text) }); if (st.bucket) a.names.push(...st.bucket.jobs.flatMap((j) => [j.title, j.company])); return a; };
 
@@ -650,14 +727,14 @@ async function speakThen(text, { show, kind = "follow", ackText = "", count } = 
   if (bad.length) { badNames.push({ text: full, bad }); console.warn("[interview] a line names something not in the resume or conversation", bad); }
   $("t-ack").textContent = ackText;
   $("t-q").textContent = show || text;
-  $("t-said").textContent = ""; $("t-said").appendChild(el("span", "said__ph", "Your answer appears here as you speak."));
+  $("t-said").textContent = ""; $("t-said").appendChild(el("span", "said__ph", ui("answerHere")));
   $("t-type").value = "";
   $("t-done").disabled = true; $("t-done").classList.remove("is-prominent");
-  setState("talking", "Speaking…");
+  setState("talking", ui("speaking"));
   S.turns.push({ who: "them", text: show || text, ack: ackText, kind });
   st.brain.remember(persona().name, full);
   watchBarge(full, my);
-  if (canSpeak) await speak(full, { voiceName: st.voice, lang: S.lang, onWord: () => faceWord(face()) });
+  if (canSpeak) await speak(full, { voiceName: st.voice, lang: S.lang, locale: ttsLang(S.lang), onWord: () => faceWord(face()) });
   if (my !== turnId || !talking) return;
   stopBarge();
   phase = "listening";
@@ -672,7 +749,7 @@ function watchBarge(spoken, my) {
   if (typed || !canListen || !st.micOK) return;
   const own = new Set(norm(spoken).split(" "));
   bargeL = new Listener({
-    lang: LANGS[S.lang].rec, terms: biasTerms(), local: st.localRec, onError: () => {},
+    lang: recLang(S.lang), terms: biasTerms(), local: st.localRec, onError: () => {},
     onText: (t) => {
       const fresh = norm(t).split(" ").filter((w) => w && !own.has(w));
       if (fresh.length >= 2 && my === turnId && phase === "speaking") interrupt(t);
@@ -692,9 +769,9 @@ function interrupt(carryText) {
   listen(text ? { text, ms: prev ? prev.ms : 0 } : null);
 }
 function countLabel(q) {
-  if (q.kind === "smalltalk") return "Warm-up";
-  if (q.kind === "close") return "Your questions";
-  return `Question ${qi} of ${P.questions.length - 2}`;
+  if (q.kind === "smalltalk") return ui("warmup");
+  if (q.kind === "close") return ui("yourQuestions");
+  return ui("qNofM", { n: qi, m: P.questions.length - 2 });
 }
 function askMain(i, pre = "") {
   qi = i;
@@ -711,7 +788,7 @@ function listen(carry, afterAside = false) {
   // after an aside (like the check-in) the silence clock restarts, but the check-in isn't said again
   listenAt = performance.now(); if (!afterAside) checkedIn = false;
   listener = new Listener({
-    lang: LANGS[S.lang].rec, terms: biasTerms(), local: st.localRec,
+    lang: recLang(S.lang), terms: biasTerms(), local: st.localRec,
     onText: (text) => { if (phase !== "listening" && phase !== "thinking") return; const box = $("t-said"); box.textContent = text; box.scrollTop = box.scrollHeight; },
     onError: (err) => { toast(micHelp(err), 6000); setMode(true); }
   });
@@ -734,7 +811,7 @@ function endTick() {
   if (!listener || !listener.on) {
     revived = revived.filter((t) => now - t < 30000);
     if (revived.length < 3) { revived.push(now); listen(listener ? { text: listener.text(), ms: listener.spokeMs() } : null); }
-    else { $("t-done").classList.add("is-prominent"); $("t-state").textContent = "Tap Done when you've finished."; }
+    else { $("t-done").classList.add("is-prominent"); $("t-state").textContent = ui("tapDone"); }
     return;
   }
   const text = listener.text(), heard = listener.heard || listenAt;
@@ -755,18 +832,18 @@ function endTick() {
   let need = silenceNeeded(text);
   if (["clarify", "repeat", "skip", "stop", "pause", "dont_know"].includes(it)) need = Math.min(need, 1800 + CUE);
   if (quiet >= need) { hideCue(); finishAnswer(false, true); return; }
-  if (quiet >= need - CUE) { showCue(need - quiet); $("t-state").textContent = "Got it…"; }
-  else { hideCue(); if ($("t-state").textContent === "Got it…") $("t-state").textContent = listenLabel(); }
+  if (quiet >= need - CUE) { showCue(need - quiet); $("t-state").textContent = ui("gotItShort"); }
+  else { hideCue(); if ($("t-state").textContent === ui("gotItShort")) $("t-state").textContent = listenLabel(); }
 }
 // a short line while still listening (the mic pauses so it doesn't hear itself)
 async function sayAside(text) {
   const carry = listener ? { text: listener.text(), ms: listener.spokeMs() } : null;
   stopListening(); pendingCarry = carry;
-  const my = ++turnId; responded = my; phase = "speaking"; setState("talking", "Speaking…");
+  const my = ++turnId; responded = my; phase = "speaking"; setState("talking", ui("speaking"));
   $("t-ack").textContent = text;
   S.turns.push({ who: "them", text, kind: "aside", meta: true });
   watchBarge(text, my);
-  if (canSpeak) await speak(text, { voiceName: st.voice, lang: S.lang, onWord: () => faceWord(face()) });
+  if (canSpeak) await speak(text, { voiceName: st.voice, lang: S.lang, locale: ttsLang(S.lang), onWord: () => faceWord(face()) });
   if (my !== turnId || !talking) return;
   stopBarge();
   phase = "listening"; $("t-done").disabled = false;
@@ -786,7 +863,7 @@ async function finishAnswer(skip, auto) {
   else if (listener) { spokeMs = listener.spokeMs(); text = listener.text(); }
   $("t-done").disabled = true; $("t-done").classList.remove("is-prominent");
   if (skip) { stopListening(); return handle({ intent: "skip", text: "", spokeMs, my }); }
-  setState("thinking", auto ? "Got it…" : "Thinking…");
+  setState("thinking", auto ? ui("gotItShort") : ui("thinking"));
   // after an automatic end the mic stays open a moment: more words merge into the same answer
   if (auto && listener) {
     const base = wordCount(text);
@@ -797,7 +874,7 @@ async function finishAnswer(skip, auto) {
   if (!typed && listener) { spokeMs = listener.spokeMs(); text = listener.text(); stopListening(); }
   // optional: check the words before they count
   if (st.review && text && !typed) { text = await reviewText(text); if (my !== turnId || !talking) return; }
-  setState("thinking", "Thinking…");
+  setState("thinking", ui("thinking"));
   // the watchdog: a reply within 1.5 s (or the AI's limit), whatever happens
   watchdogT = setTimeout(() => {
     if (talking && responded === my && phase === "thinking") {
@@ -819,6 +896,7 @@ function reviewText(text) {
   });
 }
 const YES = /^(yes|yeah|yep|ya|haan|han|ha|ji|ji haan|sure|ok|okay|end|end it|finish|हाँ|हां|जी|जी हाँ|ठीक है)\b/i;
+const yesWord = (t) => YES.test(t.trim()) || lx("yes").test((t.trim().toLowerCase().split(/[\s,.!]+/)[0] || ""));
 async function handle({ intent, text, spokeMs, my }) {
   const lang = S.lang, p = persona();
   if (intent !== "think") thinkUntil = 0;
@@ -826,7 +904,7 @@ async function handle({ intent, text, spokeMs, my }) {
   // "end the interview?" waiting for yes or no
   if (stopAsked) {
     stopAsked = false; record(true);
-    if (YES.test(text.trim())) return endInterview();
+    if (yesWord(text)) return endInterview();
     return speakThen(cur.q, { ackText: line("keepGoing", lang) });
   }
   // the AI tiers may read it better; their JSON is checked, else rules stand
@@ -908,7 +986,7 @@ async function handle({ intent, text, spokeMs, my }) {
     asked.add(norm(dec.text));
     cur = { q: persp(dec.text), kind: main.kind, about: main.about, keys: main.keys, type: dec.type, project: main.project, req: main.req };
     const lead = [pre, Math.random() < 0.45 ? thinking(S.lang) : ""].filter(Boolean).join(" ");
-    return speakThen(cur.q, { ackText: lead, kind: "follow", count: `Question ${qi} of ${P.questions.length - 2} · follow-up` });
+    return speakThen(cur.q, { ackText: lead, kind: "follow", count: ui("qNofM", { n: qi, m: P.questions.length - 2 }) + " · " + ui("followUp") });
   }
   if (dec.action === "hint") {
     thread.hinted = true;
@@ -931,8 +1009,7 @@ function freshHint(main, lang) {
 const hinglishStrong = (t) => (t.match(/\b(hai|hain|tha|thi|kiya|kiye|maine|mujhe|mera|meri|humne|nahi|kyunki|isliye|toh|bahut|wala|wali|liye|mein)\b/gi) || []).length >= 4;
 function contextLine() {
   const p = persona(), lang = S.lang;
-  const key = p.gender === "m" && lang !== "en" ? "contextM" : "context";
-  return say(key, lang, { role: S.roleName || (lang === "en" ? "this role" : lang === "hi" ? "इस भूमिका" : "is role"), at: S.company ? say("at", lang, { company: S.company }) : "" });
+  return say("context", lang, { role: S.roleName || w("thisRole", lang), at: S.company ? say("at", lang, { company: S.company }) : "" }, p.gender === "m");
 }
 // a project from the resume that comes up and wasn't planned opens a new thread
 function maybeNewThread(text) {
@@ -941,8 +1018,8 @@ function maybeNewThread(text) {
   const planned = new Set(P.questions.map((x) => (x.about || "").toLowerCase()));
   const hit = ps.find((x) => x.name && x.name.length > 3 && lowT.includes(x.name.toLowerCase()) && !planned.has(x.name.toLowerCase()));
   if (!hit || left() < 240) return;
-  const T = { en: `You mentioned ${hit.name}. What was the hardest part of building it?`, hinglish: `Aapne ${hit.name} mention kiya. Usse banane mein sabse mushkil part kya tha?`, hi: `आपने ${hit.name} का ज़िक्र किया। उसे बनाने में सबसे मुश्किल हिस्सा क्या था?` };
-  P.questions.splice(qi + 1, 0, { q: T[S.lang], kind: "resume", project: true, about: hit.name, keys: hit.stack.slice(0, 4) });
+  const T = say("mentioned", S.lang, { n: hit.name });
+  P.questions.splice(qi + 1, 0, { q: T, kind: "resume", project: true, about: hit.name, keys: hit.stack.slice(0, 4) });
 }
 // next main question, within the time: drop areas that don't fit, keep the closing
 async function moveOn(lead) {
@@ -960,24 +1037,24 @@ async function moveOn(lead) {
 async function closeWith(text, theyAsked) {
   const lang = S.lang;
   const reply = (theyAsked ? persp(answerAsk(text, lang)) : say("noQ", lang)) + " " + say("bye", lang);
-  const my = ++turnId; responded = my; phase = "speaking"; setState("talking", "Speaking…");
+  const my = ++turnId; responded = my; phase = "speaking"; setState("talking", ui("speaking"));
   $("t-ack").textContent = ""; $("t-q").textContent = reply;
   S.turns.push({ who: "them", text: reply, kind: "bye" });
-  if (canSpeak) await speak(reply, { voiceName: st.voice, lang, onWord: () => faceWord(face()) });
+  if (canSpeak) await speak(reply, { voiceName: st.voice, lang, locale: ttsLang(lang), onWord: () => faceWord(face()) });
   if (my !== turnId || !talking) return;
   endInterview();
 }
 function pauseNow() {
   const my = ++turnId; responded = my; phase = "paused";
-  stopListening(); setState("idle", "Paused");
+  stopListening(); setState("idle", ui("paused"));
   const t = line("paused", S.lang);
   $("t-ack").textContent = t;
   if (canSpeak) speak(t, { voiceName: st.voice, lang: S.lang });
-  $("t-done").textContent = "Resume"; $("t-done").disabled = false;
+  $("t-done").textContent = ui("resume"); $("t-done").disabled = false;
 }
 function done() {
   if (!talking) return;
-  if (phase === "paused") { $("t-done").textContent = "Done answering"; return speakThen(cur.q, { kind: "repeat" }); }
+  if (phase === "paused") { $("t-done").textContent = ui("done"); return speakThen(cur.q, { kind: "repeat" }); }
   if (phase === "speaking") return interrupt();
   finishAnswer();
 }
@@ -985,7 +1062,7 @@ $("t-done").addEventListener("click", done);
 $("t-pace").addEventListener("click", () => setPace(st.pace === "auto" ? "own" : "auto"));
 $("t-skip").addEventListener("click", () => {
   if (phase === "speaking") { turnId++; cancelSpeech(); stopBarge(); phase = "listening"; }
-  if (phase === "paused") { phase = "listening"; $("t-done").textContent = "Done answering"; }
+  if (phase === "paused") { phase = "listening"; $("t-done").textContent = ui("done"); }
   finishAnswer(true);
 });
 // only while it's your turn: the words so far and their timing are kept
@@ -995,8 +1072,8 @@ $("t-repeat").addEventListener("click", () => {
   stopListening(); pendingCarry = carry;
   const my = ++turnId;
   phase = "speaking"; $("t-done").disabled = true;
-  setState("talking", "Repeating the question…");
-  speak(cur.q, { voiceName: st.voice, lang: S.lang, onWord: () => faceWord(face()) }).then(() => {
+  setState("talking", ui("repeating"));
+  speak(cur.q, { voiceName: st.voice, lang: S.lang, locale: ttsLang(S.lang), onWord: () => faceWord(face()) }).then(() => {
     if (my !== turnId || !talking) return;
     phase = "listening"; $("t-done").disabled = false;
     if (typed) { setState("idle", listenLabel()); $("t-type").focus(); }
@@ -1015,20 +1092,21 @@ document.addEventListener("keydown", (e) => {
 });
 
 async function endInterview(silent) {
+  $("ui-lang").disabled = false;
   if (!talking) return;
   if ((phase === "listening" || phase === "thinking") && answeredTurn !== turnId) {
     const text = typed ? $("t-type").value.trim() : listener ? listener.text() : "";
     if (text && intentOf(text) === "answer" && cur.kind !== "smalltalk") { S.turns.push({ who: "you", text, q: cur.q, kind: cur.kind, spokeMs: !typed && listener ? listener.spokeMs() : 0, typed }); thread.turns.push({ q: cur.q, a: text }); }
   }
   if (thread && !thread.outcome && S.threads.includes(thread)) thread.outcome = "ended";
-  talking = false; turnId++; $("t-done").disabled = true; $("t-done").textContent = "Done answering"; $("t-done").classList.remove("is-prominent");
+  talking = false; turnId++; $("t-done").disabled = true; $("t-done").textContent = ui("done"); $("t-done").classList.remove("is-prominent");
   phase = "idle"; stopAsked = false;
   clearInterval(clock); clearInterval(endT); clearTimeout(watchdogT);
   cancelSpeech(); stopBarge(); stopListening(); $("reviewbox").hidden = true;
   if (stopLevel) { stopLevel(); stopLevel = null; }
   closeMic(); st.micOK = false;
-  const mb = $("mic-btn"); mb.disabled = false; mb.textContent = "Allow microphone"; $("row-mic").classList.remove("is-ok"); $("meter").hidden = true; $("mic-test").hidden = true;
-  if (canListen) $("mic-t").textContent = "So the interviewer can hear you. Your browser will ask.";
+  const mb = $("mic-btn"); mb.disabled = false; mb.textContent = ui("allowMic"); $("row-mic").classList.remove("is-ok"); $("meter").hidden = true; $("mic-test").hidden = true;
+  if (canListen) $("mic-t").textContent = ui("micWhy");
   if (selfStream) { selfStream.getTracks().forEach((t) => t.stop()); selfStream = null; $("selfie").hidden = true; }
   window.removeEventListener("beforeunload", unloadGuard);
   S.ended = Date.now();
@@ -1036,12 +1114,12 @@ async function endInterview(silent) {
   // threads keep plain data for storage
   S.threads = S.threads.map((t) => ({ q: t.q, turns: t.turns, depth: t.depth, outcome: t.outcome, hinted: t.hinted }));
   const answered = S.turns.filter((t) => t.who === "you" && t.text.trim() && !t.meta).length;
-  if (!answered) { if (!silent) { toast("No answers yet, so there's no report."); location.hash = "#/setup"; } return; }
+  if (!answered) { if (!silent) { toast(ui("noReport")); location.hash = "#/setup"; } return; }
   const id = S.id, brain = st.brain, sess = S;
   const saved = store.save(sess);
-  if (!saved) { kept[id] = sess; toast("This browser's storage is full, so this report isn't in History. Download it to keep it."); }
+  if (!saved) { kept[id] = sess; toast(ui("storageFull")); }
   if (!silent) location.hash = "#/report/" + id;
-  else if (saved) toast("The interview was saved to History.");
+  else if (saved) toast(ui("savedHist"));
   if (brain.tier > 1) {
     writing.add(id);
     if (location.hash === "#/report/" + id) drawReport(id);
@@ -1059,7 +1137,9 @@ function drawReport(id) {
   const s = store.get(id) || kept[id];
   if (!s) { location.hash = "#/history"; return; }
   const lang = s.lang || "en", rep = report(s), T = (k, p) => r(k, lang, p);
-  $("r-when").textContent = `${new Date(s.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${s.roleName}${s.personaName ? " · with " + s.personaName : ""}${s.langName ? " · " + s.langName : ""}${s.job && s.job.title ? ` · ${s.job.title}${s.job.company ? " at " + s.job.company : ""}` : s.bucket && !s.bucket.single ? ` · bucket “${s.bucket.name}”` : ""}`;
+  const loc = document.documentElement.lang || undefined;
+  $("r-when").textContent = [new Date(s.started).toLocaleString(loc, { dateStyle: "medium", timeStyle: "short" }), s.roleName, s.personaName && ui("withPersona", { x: s.personaName }), s.langName,
+    s.job && s.job.title ? (s.job.company ? ui("jobAt", { x: s.job.title, y: s.job.company }).replace(/\.$/, "") : s.job.title) : s.bucket && !s.bucket.single ? "“" + s.bucket.name + "”" : ""].filter(Boolean).join(" · ");
   $("r-good-h").textContent = T("wentWell"); $("r-fix-h").textContent = T("workOn");
   const th = threads(s);
   const stats = $("r-stats"); stats.textContent = "";
@@ -1068,7 +1148,7 @@ function drawReport(id) {
   const lab = T("stats");
   [[rep.answers.length, lab[0]], [rep.wpm ? rep.wpm : "–", lab[1], rep.wpm ? (rep.wpm > (lang === "hi" ? 160 : 175) ? "fast" : rep.wpm < (lang === "hi" ? 80 : 100) ? "slow" : "good") : ""],
     [fillers, lab[2], fillers / Math.max(1, rep.total) >= 0.03 ? "high" : "good"], [rep.m.filter((x) => x.numbers).length + "/" + rep.m.length, lab[3]],
-    [depth, lang === "hi" ? "औसत गहराई (क्रॉस-सवाल)" : "average depth (cross-questions)"]].forEach(([v, l, cls]) => {
+    [depth, w("avgDepth", lang)]].forEach(([v, l, cls]) => {
     const d = el("div", "stat" + (cls ? " is-" + cls : "")); d.append(el("b", null, String(v)), el("span", null, l)); stats.appendChild(d);
   });
   const g = $("r-good"); g.textContent = "";
@@ -1083,11 +1163,11 @@ function drawReport(id) {
   if (ready.length) {
     $("r-ready-name").textContent = s.bucket.single ? s.bucket.name : `“${s.bucket.name}”`;
     const ul = $("r-ready-list"); ul.textContent = "";
-    ready.forEach((x) => { const li = el("li", "ready__i lvl" + x.level); li.append(el("b", null, x.key), el("span", "muted", s.bucket.single ? "" : ` ${x.count} of ${x.n} jobs`), el("span", "tag " + (x.level === 2 ? "ok" : x.level === 1 ? "" : "warn"), x.label), el("p", "fine", x.tip)); ul.appendChild(li); });
+    ready.forEach((x) => { const li = el("li", "ready__i lvl" + x.level); li.append(el("b", null, x.key), el("span", "muted", s.bucket.single ? "" : " " + ui("nOfMJobs", { n: x.count, m: x.n })), el("span", "tag " + (x.level === 2 ? "ok" : x.level === 1 ? "" : "warn"), x.label), el("p", "fine", x.tip)); ul.appendChild(li); });
   }
   $("r-ai").hidden = !(s.ai || writing.has(id));
-  $("r-ai-src").textContent = s.aiBy ? `by ${s.aiBy}, on your device` : "";
-  $("r-ai-t").textContent = s.ai || "Being written on your device. This can take a minute…";
+  $("r-ai-src").textContent = s.aiBy ? ui("aiBy", { x: s.aiBy }) : "";
+  $("r-ai-t").textContent = s.ai || ui("aiWriting");
   const rw = $("r-rw"); rw.textContent = ""; rw.hidden = !rep.rewrite;
   if (rep.rewrite) {
     rw.append(el("h3", "h3", T("rwHead")));
@@ -1100,7 +1180,7 @@ function drawReport(id) {
   const box = $("r-threads"); box.textContent = "";
   th.forEach((t, k) => {
     const d = el("details", "ans");
-    const sm = el("summary"); sm.append(el("span", "ans__q", t.q), el("span", "ans__m", `${t.label}${t.depth ? " · " + t.depth + " follow-up" + (t.depth > 1 ? "s" : "") : ""}`));
+    const sm = el("summary"); sm.append(el("span", "ans__q", t.q), el("span", "ans__m", t.label + (t.depth ? " · " + ui(t.depth > 1 ? "nFollowUps" : "oneFollowUp", { n: t.depth }) : "")));
     d.append(sm);
     const tags = el("div", "tags");
     t.strong.forEach((x) => tags.appendChild(el("span", "tag ok", "✓ " + x)));
@@ -1110,7 +1190,7 @@ function drawReport(id) {
     s.threads[k].turns.forEach((u, j) => {
       if (j > 0 || u.q !== t.q) chain.appendChild(el("p", "chain__q", u.q));
       const a = el("p", "chain__a" + (u.dontKnow ? " is-dk" : ""), u.a || T("none"));
-      a.tabIndex = 0; a.title = "Click to fix the text";
+      a.tabIndex = 0; a.title = ui("clickFix");
       a.addEventListener("click", () => editAnswer(s, k, j, a));
       a.addEventListener("keydown", (e) => { if (e.key === "Enter") editAnswer(s, k, j, a); });
       chain.appendChild(a);
@@ -1133,7 +1213,7 @@ function drawReport(id) {
 function editAnswer(s, k, j, node) {
   if (node.querySelector("textarea")) return;
   const u = s.threads[k].turns[j], ta = el("textarea"); ta.value = u.a || ""; ta.rows = 3;
-  const ok = el("button", "btn btn--ghost", "Save"); ok.type = "button";
+  const ok = el("button", "btn btn--ghost", ui("save")); ok.type = "button";
   node.textContent = ""; node.append(ta, ok); ta.focus();
   ta.addEventListener("click", (e) => e.stopPropagation());
   ta.addEventListener("keydown", (e) => e.stopPropagation());
@@ -1155,16 +1235,16 @@ function drawHistory() {
     const li = el("li", "hist__item"), a = el("a", "hist__go");
     const n = s.turns.filter((t) => t.who === "you" && t.text.trim() && !t.meta).length;
     a.href = "#/report/" + s.id;
-    a.append(el("b", null, s.roleName || "Practice interview"), el("span", "muted", `${new Date(s.started).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${s.personaName || "Pip"} · ${s.langName || "English"} · ${n} answer${n === 1 ? "" : "s"}`));
-    const x = el("button", "iconbtn", "×"); x.type = "button"; x.setAttribute("aria-label", "Delete this interview");
-    x.addEventListener("click", () => { store.remove(s.id); drawHistory(); toast("Deleted."); });
+    a.append(el("b", null, s.roleName || ui("practiceInterview")), el("span", "muted", `${new Date(s.started).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "medium", timeStyle: "short" })} · ${s.personaName || "Pip"} · ${s.langName || "English"} · ${ui(n === 1 ? "answer1" : "answersN", { n })}`));
+    const x = el("button", "iconbtn", "×"); x.type = "button"; x.setAttribute("aria-label", ui("alDeleteIv"));
+    x.addEventListener("click", () => { store.remove(s.id); drawHistory(); toast(ui("deleted")); });
     li.append(a, x); ul.appendChild(li);
   }
 }
 $("hist-clear").addEventListener("click", () => {
   const b = $("hist-clear");
-  if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Press again to delete all"; setTimeout(() => { b.dataset.sure = ""; b.textContent = "Delete all"; }, 4000); return; }
-  store.clear(); b.dataset.sure = ""; b.textContent = "Delete all"; drawHistory();
+  if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = ui("pressAgainAll"); setTimeout(() => { b.dataset.sure = ""; b.textContent = ui("deleteAll"); }, 4000); return; }
+  store.clear(); b.dataset.sure = ""; b.textContent = ui("deleteAll"); drawHistory();
 });
 
 // for tests
@@ -1173,7 +1253,7 @@ function previewPlan() {
   const role = roleOf($("role").value.trim() || (st.job && st.job.title) || (st.bucket && st.bucket.prof.familyName) || "");
   const company = $("company").value.trim() || (st.job && st.job.company) || "";
   const bucket = st.bucket ? { questions: bucketQs(st.bucket.prof, match(st.bucket.prof, st.resume), st.resume, st.lang) } : null;
-  return plan({ resume: st.resume, role, job: st.bucket ? bucketJob(st.bucket) : st.job, company, minutes: st.minutes, style: st.style, lang: st.lang, persona: persona(), round: st.round, bucket });
+  return plan({ resume: st.resume, role, job: st.bucket ? bucketJob(st.bucket) : st.job, company, minutes: st.minutes, style: st.style, lang: st.lang, persona: persona(), round: st.round, region: st.region, eu: isEU(), bucket });
 }
 window.__fbi = { intentOf, silenceNeeded, badNames, st, plan: () => P || previewPlan(), state: () => ({ phase, qi, talking, pace: st.pace, typed, threads: S && S.threads, lang: S && S.lang, turns: S && S.turns, session: S }) };
 route();

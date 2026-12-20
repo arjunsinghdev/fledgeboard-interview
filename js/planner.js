@@ -1,7 +1,7 @@
 // The interviewer that needs no AI: picks questions from the resume, the
 // role, the job and the round, in English, Hinglish or Hindi, and asks
 // follow-ups by rules. Always available.
-import { L, FOLLOW, fmt, vary, say } from "./lang.js";
+import { L, FOLLOW, fmt, vary, say, w, list, tx, base, reg } from "./lang.js";
 import { rankFor } from "./projects.js";
 
 export const ROLES = {
@@ -11,27 +11,27 @@ export const ROLES = {
   finance: "Finance / accounting", hr: "HR / recruiting", ops: "Operations", general: "Any role"
 };
 
-// rounds common in India; labelled "in the style of", never as a company's real questions
-export const ROUNDS = {
-  auto: "Pick for me",
-  campus: "Campus placement / service-company HR round",
-  founder: "Startup founder round",
-  star: "Product-company behavioural (STAR)",
-  tech: "Technical screen from your resume"
-};
+// rounds, labelled "in the style of", never as a company's real questions;
+// campus is India's placement / service-company HR round, offered for India
+export const ROUNDS = ["auto", "screen", "star", "tech", "manager", "founder", "campus"];
+export const INDIA_ROUNDS = new Set(["campus"]);
 
-// which bank a job title or target role belongs to
+// role names as shown and said, per language
+export const ROLE_NAMES = Object.fromEntries(Object.entries(ROLES).map(([k, v]) => [k, { en: v }]));
+export const roleName = (k, lang) => tx(ROLE_NAMES[k], lang) || ROLES[k] || "";
+
+// which bank a job title or target role belongs to (English, Spanish, Portuguese, French, German titles)
 export function roleOf(text) {
   const t = (text || "").toLowerCase();
   const rules = [
     [/front ?end|react|angular|vue|ui engineer|web developer/, "frontend"], [/back ?end|api|server/, "backend"],
-    [/data analyst|business analyst|bi |analytics|power bi|tableau/, "data_analyst"], [/data scien/, "data_scientist"],
+    [/data analyst|business analyst|bi |analytics|power bi|tableau|analista de datos|analista de dados|analyste de données|datenanalyst/, "data_analyst"], [/data scien|científic[oa] de datos|cientista de dados|scientifique des données|datenwissenschaft/, "data_scientist"],
     [/machine learning|\bml\b|\bai\b|deep learning|llm|nlp|computer vision/, "ml"], [/devops|sre|site reliability|platform|infrastructure|cloud engineer/, "devops"],
-    [/\bqa\b|test|quality|sdet/, "qa"], [/product manager|product owner|\bpm\b/, "pm"], [/design|ux|ui\b/, "designer"],
-    [/market|growth|seo|content|brand/, "marketing"], [/sales|account executive|sdr|bdr|business development/, "sales"],
-    [/customer success|support|account manager|solutions/, "cs"], [/financ|accountant|accounting|audit|tax|fp&a|controller/, "finance"],
-    [/recruit|talent|\bhr\b|human resources|people/, "hr"], [/operations|\bops\b|supply chain|logistics/, "ops"],
-    [/software|engineer|developer|sde|programmer|full ?stack/, "swe"]
+    [/\bqa\b|test|quality|sdet/, "qa"], [/product manager|product owner|\bpm\b|gerente de produto|responsable produit|chef de produit|produktmanager/, "pm"], [/design|ux|ui\b|diseñador|designer|concepteur/, "designer"],
+    [/market|growth|seo|content|brand|mercadeo/, "marketing"], [/sales|account executive|sdr|bdr|business development|ventas|vendas|commercial|vertrieb/, "sales"],
+    [/customer success|support|account manager|solutions/, "cs"], [/financ|accountant|accounting|audit|tax|fp&a|controller|contab|comptab|buchhalt/, "finance"],
+    [/recruit|talent|\bhr\b|human resources|people|recursos humanos|rrhh|ressources humaines|personalwesen|reclut/, "hr"], [/operations|\bops\b|supply chain|logistics|operaciones|operações|logístic|logistique|logistik/, "ops"],
+    [/software|engineer|developer|sde|programmer|full ?stack|ingenier|desarrollador|engenheir|desenvolvedor|programador|développeur|ingénieur|entwickler|informatiker/, "swe"]
   ];
   for (const [re, k] of rules) if (re.test(t)) return k;
   return "general";
@@ -53,6 +53,30 @@ const FOUNDER = {
   en: ["Tell me about something you owned end to end, where no one was going to rescue you if it failed.", "Describe a time the goal was unclear. How did you figure out what to do?", "We move fast and things break. Tell me about a time you shipped something quickly. What did you cut, and why?", "What's something you built or started on your own, without anyone asking?", "If you joined us and the first month was chaos, what would you do in your first two weeks?", "Tell me about a time you had to do work well outside your job description.", "Why a startup, and not a big, stable company?"],
   hinglish: ["Koi aisi cheez batao jo aapne end to end own ki, jahan fail hone par koi bachane wala nahi tha.", "Kabhi goal clear nahi tha? Aapne kaise figure out kiya ki karna kya hai?", "Hum fast move karte hain, cheezein tootti bhi hain. Kab aapne kuch jaldi ship kiya? Kya cut kiya aur kyun?", "Aisa kya hai jo aapne khud se banaya ya shuru kiya, bina kisi ke bole?", "Agar aap join karo aur pehla mahina chaos ho, toh pehle do hafte mein kya karoge?", "Kab aapko apne job description se bahut bahar ka kaam karna pada?", "Startup kyun, koi bada stable company kyun nahi?"],
   hi: ["कोई ऐसा काम बताइए जिसकी पूरी ज़िम्मेदारी आपकी थी, जहाँ नाकाम होने पर कोई बचाने वाला नहीं था।", "कभी लक्ष्य साफ़ नहीं था? आपने कैसे तय किया कि करना क्या है?", "हम तेज़ चलते हैं, चीज़ें टूटती भी हैं। कब आपने कुछ जल्दी पूरा किया? क्या छोड़ा और क्यों?", "ऐसा क्या है जो आपने ख़ुद से बनाया या शुरू किया, बिना किसी के कहे?", "अगर आप जॉइन करें और पहला महीना उथल-पुथल वाला हो, तो पहले दो हफ़्तों में क्या करेंगे?", "कब आपको अपनी तय भूमिका से बहुत बाहर का काम करना पड़ा?", "स्टार्टअप क्यों, कोई बड़ी और स्थिर कंपनी क्यों नहीं?"]
+};
+// a recruiter's phone screen, for everyone
+const SCREEN = {
+  en: ["What made you apply for this role?", "Walk me through your current or most recent role in a couple of minutes.", "What are you looking for in your next job that you don't have now?", "What kind of team and manager help you do your best work?", "What's drawing you to a change right now?", "What would you say you're known for among the people you've worked with?"],
+  hinglish: ["Is role ke liye apply kyun kiya?", "Apne current ya last role ke baare mein do-teen minute mein bataiye.", "Next job mein aapko kya chahiye jo abhi nahi mil raha?", "Kaisi team aur kaisa manager ho toh aap best kaam karte ho?", "Abhi change kyun dhoondh rahe ho?", "Jinke saath aapne kaam kiya hai, woh aapko kis cheez ke liye jaante hain?"],
+  hi: ["इस भूमिका के लिए आवेदन क्यों किया?", "अपनी मौजूदा या पिछली भूमिका के बारे में दो-तीन मिनट में बताइए।", "अगली नौकरी में आपको क्या चाहिए जो अभी नहीं मिल रहा?", "कैसी टीम और कैसा मैनेजर हो तो आप सबसे अच्छा काम करते हैं?", "अभी बदलाव क्यों ढूँढ रहे हैं?", "जिनके साथ आपने काम किया है, वे आपको किस बात के लिए जानते हैं?"]
+};
+// short practical questions in a screen: one-line answers are fine
+const SCREEN_SHORT = {
+  en: ["If this goes well, when could you start?", "What salary range are you looking for?", "Are you open to working from the office some days a week?"],
+  hinglish: ["Agar sab theek raha, toh aap kab join kar sakte ho?", "Aap kitni salary range expect kar rahe ho?", "Kya aap hafte mein kuch din office se kaam karne ke liye open ho?"],
+  hi: ["अगर सब ठीक रहा, तो आप कब से शुरू कर सकते हैं?", "आप कितने वेतन की उम्मीद कर रहे हैं?", "क्या आप हफ़्ते में कुछ दिन दफ़्तर से काम करने के लिए तैयार हैं?"]
+};
+// in Europe a screen usually also covers these
+const EU_SHORT = {
+  en: ["What's your notice period at the moment?", "Do you already have the right to work here, or would you need a visa or work permit?", "Which languages are you comfortable working in day to day?"],
+  hinglish: ["Abhi aapka notice period kitna hai?", "Kya aapke paas yahan kaam karne ka right hai, ya visa ya work permit chahiye hoga?", "Roz ke kaam mein aap kaunsi languages mein comfortable ho?"],
+  hi: ["अभी आपका नोटिस पीरियड कितना है?", "क्या आपके पास यहाँ काम करने का अधिकार है, या वीज़ा या वर्क परमिट चाहिए होगा?", "रोज़ के काम में आप किन भाषाओं में सहज हैं?"]
+};
+// a hiring manager's round
+const MANAGER = {
+  en: ["What would you want to have achieved in your first ninety days here?", "Tell me about a time you had to deliver with less time or fewer people than you wanted.", "How do you keep your manager informed when something is going off track?", "Tell me about a piece of feedback that changed how you work.", "How do you decide what to say no to?", "What would your last manager say you should work on?"],
+  hinglish: ["Yahan pehle nabbe din mein aap kya achieve karna chahoge?", "Kab aapko kam time ya kam logon ke saath deliver karna pada?", "Jab kuch track se hat raha ho, toh aap manager ko kaise updated rakhte ho?", "Koi aisa feedback batao jisne aapke kaam karne ka tareeka badal diya.", "Aap kaise decide karte ho ki kis cheez ko na bolna hai?", "Aapke last manager ke hisaab se aapko kis cheez par kaam karna chahiye?"],
+  hi: ["यहाँ पहले नब्बे दिनों में आप क्या हासिल करना चाहेंगे?", "कब आपको कम समय या कम लोगों के साथ काम पूरा करना पड़ा?", "जब कुछ योजना से भटक रहा हो, तो आप अपने मैनेजर को कैसे जानकारी देते रहते हैं?", "कोई ऐसी राय बताइए जिसने आपके काम करने का तरीक़ा बदल दिया।", "आप कैसे तय करते हैं कि किस चीज़ को मना करना है?", "आपके पिछले मैनेजर के हिसाब से आपको किस बात पर काम करना चाहिए?"]
 };
 const SENIOR = {
   en: ["Tell me about a decision you made that others on the team disagreed with. How did it play out?", "How have you helped someone junior get better at their work?"],
@@ -148,7 +172,7 @@ const PQ = {
   rebuild: { en: "If you rebuilt {n} today, what would you change?", hinglish: "Agar aaj {n} dobara banana ho, toh kya badloge?", hi: "अगर आज {n} दोबारा बनाना हो, तो क्या बदलेंगे?" }
 };
 const ALT_T = { Go: "Node.js", "Node.js": "Go", Python: "Go", Java: "Go", React: "plain JavaScript", "Next.js": "a plain React app", PostgreSQL: "MongoDB", MySQL: "PostgreSQL", MongoDB: "PostgreSQL", SQLite: "PostgreSQL", Redis: "an in-memory cache", Kafka: "a simple queue", Docker: "a plain VM", Firebase: "your own backend", Flask: "FastAPI", Django: "Flask", FastAPI: "Flask", "Spring Boot": "plain Java", Kotlin: "Flutter", Flutter: "native apps", LangChain: "calling the model directly", PyTorch: "TensorFlow", TensorFlow: "PyTorch", OpenCV: "a hosted vision API", Streamlit: "a small web app", "Power BI": "Excel" };
-const altT = (t, lang) => ALT_T[t] || (lang === "hi" ? "किसी और विकल्प" : lang === "hinglish" ? "koi aur option" : "something else");
+const altT = (t, lang) => ALT_T[t] || w("somethingElse", lang);
 function projectQs(projects, job, lang, seed) {
   const out = [], ranked = rankFor(projects, job).slice(0, 3);
   ranked.forEach((p, i) => {
@@ -170,7 +194,7 @@ function projectQs(projects, job, lang, seed) {
 
 // the company's line of work, read from the job text; one question each
 const DOMAINS = [
-  ["fintech", /\b(payments?|upi|lending|loans?|credit|banking|wallet|nbfc|insurance|fintech|kyc|neobank|trading|brokerage)\b/i,
+  ["fintech", /\b(payments?|upi|lending|loans?|credit|banking|wallet|nbfc|insurance|fintech|kyc|neobank|trading|brokerage|pagos|pagamentos|paiements?|zahlungen?|banca|banco|banque|bank|seguros|assurance|versicherung)\b/i,
     { en: "This is a financial product, where mistakes cost people money. How would you make sure something you build handles money correctly?", hinglish: "Yeh financial product hai, yahan galti ka matlab logon ka paisa. Aap kaise ensure karoge ki aapka kaam paise ko sahi handle kare?", hi: "यह वित्तीय प्रोडक्ट है, यहाँ ग़लती का मतलब लोगों का पैसा। आप कैसे पक्का करेंगे कि आपका काम पैसे को सही संभाले?" }],
   ["food", /\b(food|restaurants?|delivery partners?|quick commerce|grocery|q-?commerce|dark stores?)\b/i,
     { en: "Delivery businesses live on minutes. How would you think about speed versus accuracy in your part of the work?", hinglish: "Delivery business mein minutes matter karte hain. Apne kaam mein speed aur accuracy ka balance kaise sochoge?", hi: "डिलीवरी के काम में मिनट मायने रखते हैं। अपने काम में रफ़्तार और सटीकता का संतुलन कैसे सोचेंगे?" }],
@@ -201,9 +225,8 @@ export const pretty = (s) => ({ sql: "SQL", aws: "AWS", gcp: "GCP", "c++": "C++"
 
 const pick = (arr, n, seed) => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { seed = (seed * 9301 + 49297) % 233280; const j = Math.floor((seed / 233280) * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a.slice(0, n); };
 const trim = (s, n = 70) => (s.length > n ? s.slice(0, n - 1).replace(/\s+\S*$/, "") + "…" : s);
-const list = (a, lang) => (a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + (lang === "en" ? " and " : lang === "hi" ? " और " : " aur ") + a[a.length - 1]);
 const tl = (key, lang, x) => fmt(T[key][lang] || T[key].en, { x });
-const qb = (bank, lang) => bank[lang] || bank.en;
+const qb = (bank, lang) => tx(bank, lang);
 
 // ---------- reading the job posting ----------
 const HEAD = /^(?:[#*\s-]*)(responsibilities|key responsibilities|what you('ll| will) do|what you will be doing|your role|the role|role overview|key duties|duties|in this role|you will|requirements|qualifications|must[- ]haves?|what we('re| are) looking for|who you are|you have|skills|nice to have|preferred|benefits|perks|about (us|the company)|why join)\b/i;
@@ -227,11 +250,11 @@ export function seniority(job) {
 }
 const SERVICE = /\b(tcs|tata consultancy|infosys|wipro|hcl|cognizant|accenture|capgemini|tech mahindra|ltimindtree|mphasis|deloitte|genpact|ibm)\b/i;
 const STARTUP = /\b(startup|start-up|seed|series [ab]|founding|early[- ]stage|small team|yc|y combinator)\b/i;
-export function roundFor({ job, company, role, persona }) {
+export function roundFor({ job, company, role, persona, region = "intl" }) {
   const c = company || (job && job.company) || "";
-  if (SERVICE.test(c)) return "campus";
+  if (region === "india" && SERVICE.test(c)) return "campus";
   if (job && STARTUP.test(job.text || "")) return "founder";
-  if (job && seniority(job) === "entry" && !TECHY.has(role)) return "campus";
+  if (job && seniority(job) === "entry" && !TECHY.has(role)) return region === "india" ? "campus" : "screen";
   if (job && TECHY.has(role)) return "tech";
   if (job) return "star";
   return persona ? persona.round : "star";
@@ -257,12 +280,12 @@ function closestEntry(resume, job) {
 // ---------- the plan ----------
 // main questions for the length chosen; follow-ups come on top
 export { sections };
-export function plan({ resume, role, job, company, minutes, style, lang = "en", persona, round = "auto", bucket = null }) {
+export function plan({ resume, role, job, company, minutes, style, lang = "en", persona, round = "auto", bucket = null, region = "intl", eu = false }) {
   const seed = Date.now() % 233280;
   const projects = resume && resume.projects ? resume.projects : [];
   const count = minutes <= 15 ? 5 : minutes <= 30 ? 8 : 11;
   const co = (company || (job && job.company) || "").trim();
-  const rnd = round === "auto" ? roundFor({ job, company: co, role, persona }) : round;
+  const rnd = round === "auto" ? roundFor({ job, company: co, role, persona, region }) : round;
   const qs = [{ q: say("smalltalk", lang), kind: "smalltalk" }, { q: say("open", lang), kind: "open" }];
 
   // from the job: its own words, the company, the gap
@@ -301,7 +324,7 @@ export function plan({ resume, role, job, company, minutes, style, lang = "en", 
     for (const s of resume.sections) if (["experience", "projects", "leadership"].includes(s.key)) for (const e of s.entries) if (e.title || e.org) entries.push({ ...e, sec: s.key });
     entries.sort((a, b) => b.bullets.length - a.bullets.length);
     for (const e of entries.filter((e) => e.sec !== "projects" && !e.project).slice(0, projects.length ? 1 : 3)) {
-      const name = trim([e.title, e.org].filter(Boolean).join(lang === "en" ? " at " : ", "));
+      const name = trim([e.title, e.org].filter(Boolean).join(w("at", lang)));
       const b = e.bullets.find((x) => /\d/.test(x.t)) || e.bullets[0];
       fromCV.push({ q: tl(e.sec === "projects" ? "project" : "stint", lang, name), kind: "resume" });
       if (b && fromCV.length < 4) fromCV.push({ q: tl("bullet", lang, trim(b.t, 110)), kind: "resume" });
@@ -315,14 +338,20 @@ export function plan({ resume, role, job, company, minutes, style, lang = "en", 
   const beh = tag(pick(qb(BEH, lang), 5, seed + 7), "behavioural");
   const hr = pick(qb(HR, lang).map((q, i) => ({ q, kind: "hr", yesno: i >= 2 && i <= 4 })), 6, seed + 3);
   const fdr = tag(pick(qb(FOUNDER, lang), 5, seed + 5), "founder");
+  const scr = tag(pick(qb(SCREEN, lang), 4, seed + 11), "hr");
+  const short = pick(qb(eu ? EU_SHORT : SCREEN_SHORT, lang), 2, seed + 13).map((q) => ({ q, kind: "hr", yesno: true }));
+  const screen = [scr[0], short[0], scr[1], scr[2], short[1], scr[3]].filter(Boolean);
+  const mgr = tag(pick(qb(MANAGER, lang), 5, seed + 17), "behavioural");
   const lvl = job ? seniority(job) : "";
   const extra = lvl === "senior" ? tag(qb(SENIOR, lang), "behavioural") : lvl === "entry" ? tag(qb(ENTRY, lang), "behavioural") : [];
   const pools = {
+    screen: [screen, fromCV, beh, bank],
+    manager: [mgr, fromCV, bank, beh],
     campus: [hr, fromCV, bank, beh],
     founder: [fdr, fromCV, beh, bank],
     star: [beh, fromCV, bank, extra],
     tech: [fromCV, bank, beh, extra]
-  }[rnd];
+  }[rnd] || [beh, fromCV, bank, extra];
 
   // with a job or bucket, its questions come first (up to about 60 percent);
   // projects already asked about by the bucket aren't asked again
@@ -331,6 +360,13 @@ export function plan({ resume, role, job, company, minutes, style, lang = "en", 
   const room = count - 1; // "open" is already in
   const jobN = Math.min(fromJob.length, Math.ceil(room * (lens === "bucket" ? 0.65 : 0.6)));
   const main = fromJob.slice(0, jobN);
+  // a skill the job's questions already ask about isn't asked again by a general question
+  const keys = [...new Set(main.flatMap((q) => [q.req, ...(q.keys || [])]).filter((x) => x && x.length > 1))];
+  if (keys.length) {
+    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const hit = new RegExp("(?<![\\p{L}\\d])(?:" + keys.map(esc).join("|") + ")(?![\\p{L}\\d+#])", "u");
+    for (const pool of pools) for (let i = pool.length - 1; i >= 0; i--) if (pool[i].kind !== "project" && !pool[i].pq && hit.test(pool[i].q)) pool.splice(i, 1);
+  }
   let k = 0;
   while (main.length < room && pools.some((p) => p.length)) { const p = pools[k++ % pools.length]; if (p.length) main.push(p.shift()); }
   qs.push(...main, { q: say("close", lang), kind: "close" });
@@ -395,19 +431,33 @@ export function ack(answer, lang = "en") {
 export const thinking = (lang) => vary("hmm" + lang, L.hmm[lang] || L.hmm.en);
 export const moveOn = (lang) => vary("move" + lang, L.move[lang] || L.move.en);
 
-// short notes on the resume before practising
-export function checkResume(R) {
-  const notes = [], has = (k) => R.sections.some((s) => s.key === k);
-  if (R.text.length < 400) notes.push({ bad: true, t: "Very little text could be read. If it's a scanned PDF or an image, interviewers' software can't read it either." });
-  if (!R.name) notes.push({ bad: false, t: "We couldn't find your name at the top." });
-  if (!has("experience") && !has("projects")) notes.push({ bad: true, t: "No Experience or Projects section was found. That's what most questions come from." });
-  if (!has("skills")) notes.push({ bad: false, t: "No Skills section was found." });
-  if (!has("education")) notes.push({ bad: false, t: "No Education section was found." });
+// short notes on the resume before practising (in the page's language)
+const CHECK = {
+  little: { en: "Very little text could be read. If it's a scanned PDF or an image, interviewers' software can't read it either.", hi: "बहुत कम टेक्स्ट पढ़ा जा सका। अगर यह स्कैन की हुई PDF या तस्वीर है, तो कंपनियों का सॉफ़्टवेयर भी इसे नहीं पढ़ पाएगा।" },
+  noName: { en: "We couldn't find your name at the top.", hi: "ऊपर आपका नाम नहीं मिला।" },
+  noWork: { en: "No Experience or Projects section was found. That's what most questions come from.", hi: "अनुभव या प्रोजेक्ट वाला हिस्सा नहीं मिला। ज़्यादातर सवाल वहीं से आते हैं।" },
+  noSkills: { en: "No Skills section was found.", hi: "स्किल्स वाला हिस्सा नहीं मिला।" },
+  noEdu: { en: "No Education section was found.", hi: "शिक्षा वाला हिस्सा नहीं मिला।" },
+  numbers: { en: "Only {n} of {m} bullet points have a number in them. Expect “how did you measure it?” questions.", hi: "{m} में से सिर्फ़ {n} बिंदुओं में कोई संख्या है। “आपने इसे कैसे मापा?” जैसे सवालों के लिए तैयार रहिए।" },
+  weak: { en: "“{x}” says what you were around, not what you did. Start with an action verb.", hi: "“{x}” बताता है कि आप कहाँ शामिल थे, यह नहीं कि आपने क्या किया। किसी काम वाली क्रिया से शुरू कीजिए।" },
+  clean: { en: "It reads cleanly: sections, bullet points and numbers are all there.", hi: "यह साफ़ पढ़ा जाता है: हिस्से, बिंदु और संख्याएँ सब हैं।" }
+};
+export function checkResume(R, lang = "en") {
+  const notes = [], has = (k) => R.sections.some((s) => s.key === k), c = (k, p) => fmt(tx(CHECK[k], lang), p || {});
+  if (R.text.length < 400) notes.push({ bad: true, t: c("little") });
+  if (!R.name) notes.push({ bad: false, t: c("noName") });
+  if (!has("experience") && !has("projects")) notes.push({ bad: true, t: c("noWork") });
+  if (!has("skills")) notes.push({ bad: false, t: c("noSkills") });
+  if (!has("education")) notes.push({ bad: false, t: c("noEdu") });
   const bullets = R.sections.flatMap((s) => (s.entries || []).flatMap((e) => e.bullets.map((b) => b.t)));
   const numbered = bullets.filter((b) => /\d/.test(b)).length;
-  if (bullets.length >= 4 && numbered / bullets.length < 0.3) notes.push({ bad: false, t: `Only ${numbered} of ${bullets.length} bullet points have a number in them. Expect "how did you measure it?" questions.` });
+  if (bullets.length >= 4 && numbered / bullets.length < 0.3) notes.push({ bad: false, t: c("numbers", { n: numbered, m: bullets.length }) });
   const weak = bullets.filter((b) => /^(responsible for|worked on|helped|assisted|involved in|duties)/i.test(b)).slice(0, 2);
-  for (const w of weak) notes.push({ bad: false, t: `"${trim(w, 80)}" says what you were around, not what you did. Start with an action verb.` });
-  if (!notes.length) notes.push({ bad: false, good: true, t: "It reads cleanly: sections, bullet points and numbers are all there." });
+  for (const x of weak) notes.push({ bad: false, t: c("weak", { x: trim(x, 80) }) });
+  if (!notes.length) notes.push({ bad: false, good: true, t: c("clean") });
   return { notes, entries: bullets.length, skills: R.skills.length };
 }
+
+reg("planner.BEH", BEH); reg("planner.HR", HR); reg("planner.FOUNDER", FOUNDER); reg("planner.SCREEN", SCREEN); reg("planner.SCREEN_SHORT", SCREEN_SHORT);
+reg("planner.EU_SHORT", EU_SHORT); reg("planner.MANAGER", MANAGER); reg("planner.SENIOR", SENIOR); reg("planner.ENTRY", ENTRY); reg("planner.BANK", BANK);
+reg("planner.T", T); reg("planner.PQ", PQ); reg("planner.DOMAINS", DOMAINS); reg("planner.CHECK", CHECK); reg("planner.ROLE_NAMES", ROLE_NAMES);

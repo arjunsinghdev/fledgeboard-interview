@@ -2,7 +2,7 @@
 // that", "repeat", "I don't know"…), how good an answer is, and what a real
 // interviewer would say next: another cross-question on their own words, a
 // hint, or moving on. Rules only; the AI tiers can override with checked JSON.
-import { fmt, vary } from "./lang.js";
+import { fmt, vary, w, tx, base, reg, lx, lxCount, lxEnd, lexWords, lxWhole, langScore, enScore } from "./lang.js";
 import { nameOK } from "./projects.js";
 
 const words = (t) => (t || "").trim().split(/\s+/).filter(Boolean);
@@ -27,35 +27,42 @@ const P = {
 // other scripts (Tamil, Bengali, Telugu, …) and the language an answer is in
 export function langOf(t) {
   const s = t || "";
-  const deva = (s.match(/[\u0900-\u097F]/g) || []).length, latin = (s.match(/[A-Za-z]/g) || []).length;
+  const deva = (s.match(/[\u0900-\u097F]/g) || []).length, latin = (s.match(/[A-Za-z\u00C0-\u017F]/g) || []).length;
   const other = (s.match(/[\u0980-\u0DFF\u0600-\u06FF]/g) || []).length;
   if (other > deva + latin) return "other";
   if (deva > latin) return "hi";
+  // Spanish, Portuguese, French, German: their common words and spelling, against English's (doubled: it's
+  // the language most answers mix in, for tech words)
+  let best = "en", top = Math.max(2, enScore(s) * 2 - 1);
+  for (const code of ["es", "pt", "fr", "de"]) { const c = langScore(s, code); if (c >= 3 && c > top) { top = c; best = code; } }
+  if (best !== "en") return best;
   if (/\b(hai|hain|tha|thi|kiya|kiye|karna|karte|maine|mujhe|mera|meri|humne|nahi|aur|kyunki|isliye|toh|bahut|kaam|wala|wali|liye|mein|se|ko|ki|ke)\b/gi.test(s) && (s.match(/\b(hai|hain|tha|thi|kiya|kiye|karna|karte|maine|mujhe|mera|meri|humne|nahi|aur|kyunki|isliye|toh|bahut|kaam|wala|wali|liye|mein)\b/gi) || []).length >= 2) return "hinglish";
   return "en";
 }
 export function intentOf(text) {
   const w = words(text), l = low(text);
   if (!w.length) return "empty";
-  if (w.every((x) => FILL.has(x.toLowerCase().replace(/[^\p{L}\p{M}]/gu, "")))) return "filler";
+  const fillW = lexWords("fill");
+  if (w.every((x) => { const k = x.toLowerCase().replace(/[^\p{L}\p{M}]/gu, ""); return FILL.has(k) || fillW.has(k) || lxWhole("fill").test(k); })) return "filler";
   const n = w.length;
   if (langOf(text) === "other" && n >= 2) return "other_lang";
-  if (P.rude.test(l) && n <= 14) return "rude";
-  if (n <= 12 && P.stop.test(l)) return "stop";
-  if (n <= 10 && P.pause.test(l) && !P.think.test(l)) return "pause";
-  if (n <= 10 && P.skip.test(l)) return "skip";
-  if ((n <= 22 && P.clarify.test(l)) || (n <= 40 && P.clarify.test(low(w.slice(0, 10).join(" "))))) return "clarify";
-  if (/^\s*(sorry|pardon|what|huh|kya|क्या)\s*\?+\s*$/i.test(text)) return "repeat";
-  if (n <= 12 && P.repeat.test(l)) return "repeat";
-  if (n <= 25 && P.clarify_q.test(l) && /\?|\b(or|ya)\b|या/.test(text)) return "clarify_q";
-  if (n <= 12 && P.think.test(l)) return "think";
-  const contrast = /\b(but|lekin|par|however|though|although)\b|लेकिन|पर /.test(l);
-  if ((n <= 20 && P.dont_know.test(l) && !(contrast && n > 8)) || (n <= 30 && P.dont_know.test(low(w.slice(0, 8).join(" "))) && !/\b(but|lekin|par|however)\b|लेकिन|पर /.test(l))) return "dont_know";
-  if (n <= 20 && P.ask.test(l)) return "question_to_interviewer";
-  if (n <= 18 && /\?\s*$/.test(text.trim()) && /\b(you|your|aap|aapka|aapki|tum)\b|आप/.test(l)) return "question_to_interviewer";
+  if ((P.rude.test(l) || lx("rude").test(l)) && n <= 14) return "rude";
+  if (n <= 12 && (P.stop.test(l) || lx("stop").test(l))) return "stop";
+  if (n <= 10 && (P.pause.test(l) || lx("pause").test(l)) && !(P.think.test(l) || lx("think").test(l))) return "pause";
+  if (n <= 10 && (P.skip.test(l) || lx("skip").test(l))) return "skip";
+  if ((n <= 22 && (P.clarify.test(l) || lx("clarify").test(l))) || (n <= 40 && (P.clarify.test(low(w.slice(0, 10).join(" "))) || lx("clarify").test(low(w.slice(0, 10).join(" ")))))) return "clarify";
+  if (/^\s*(sorry|pardon|what|huh|kya|क्या|¿?(qué|cómo|perdón|perdona)|o qu[eê]|como|quoi|pardon|comment|wie bitte|was|bitte)\s*\?+\s*$/iu.test(text)) return "repeat";
+  if (n <= 12 && (P.repeat.test(l) || lx("repeat").test(l))) return "repeat";
+  if (n <= 25 && (P.clarify_q.test(l) || lx("clarify_q").test(l)) && /\?|\b(or|ya)\b|या/.test(text)) return "clarify_q";
+  if (n <= 12 && (P.think.test(l) || lx("think").test(l))) return "think";
+  const contrast = /\b(but|lekin|par|however|though|although)\b|लेकिन|पर /.test(l) || lx("contrast").test(l);
+  if ((n <= 20 && (P.dont_know.test(l) || lx("dont_know").test(l)) && !(contrast && n > 8)) || (n <= 30 && (P.dont_know.test(low(w.slice(0, 8).join(" "))) || lx("dont_know").test(low(w.slice(0, 8).join(" ")))) && !(/\b(but|lekin|par|however)\b|लेकिन|पर /.test(l) || lx("contrast").test(l)))) return "dont_know";
+  if (n <= 20 && (P.ask.test(l) || lx("ask").test(l))) return "question_to_interviewer";
+  if (n <= 18 && /\?\s*$/.test(text.trim()) && (/\b(you|your|aap|aapka|aapki|tum)\b|आप/.test(l) || lx("you").test(l))) return "question_to_interviewer";
   // a question about the team, the role or the company, asked back
   if (n <= 18 && /\?\s*$|^(what|how|who|which|is|are|does|do|will|can)\b|\b(kaisa|kaisi|kaise|kya|kitne)\b.*\b(hai|hota|hoti|hain)\b|(कैसा|कैसी|क्या).*(है|होता|होती)/.test(l.trim()) && /\b(team|role|company|office|culture|week|day|manager|work ?life|onboarding|remote|hybrid|growth|stack|product|customers?)\b|टीम|कंपनी|ऑफ़िस|हफ़्ता|दिन/.test(l) && !/\b(i|my|we|our|maine|mera|humne)\b|मैंने|मेरा|हमने/.test(l)) return "question_to_interviewer";
-  if (n <= 10 && P.offtopic.test(l) && !/\b(project|built|work|team|maine|i )\b/.test(l)) return "off_topic";
+  if (n <= 18 && (/\?\s*$/.test(text.trim()) || lx("qstart").test(l.trim().split(" ")[0] || "")) && lx("team").test(l) && !lx("own").test(l) && !w.some((x) => lexWords("weWords").has(x) && !lx("team").test(x))) return "question_to_interviewer";
+  if (n <= 10 && (P.offtopic.test(l) || lx("offtopic").test(l)) && !/\b(project|built|work|team|maine|i )\b/.test(l) && !lx("own").test(l)) return "off_topic";
   return "answer";
 }
 
@@ -89,7 +96,7 @@ export function techsIn(text) {
   return out;
 }
 const ALT = { Go: "Node.js", "Node.js": "Go", Python: "Go", Java: "Go", React: "plain JavaScript", "Next.js": "a plain React app", Vue: "React", PostgreSQL: "MongoDB", MySQL: "PostgreSQL", MongoDB: "PostgreSQL", SQLite: "PostgreSQL", Redis: "an in-memory cache", Kafka: "a simple queue", RabbitMQ: "Kafka", Docker: "a plain VM", Kubernetes: "a single server", Firebase: "your own backend", Supabase: "Firebase", Flask: "FastAPI", Django: "Flask", FastAPI: "Flask", "Spring Boot": "plain Java", Flutter: "native apps", Kotlin: "Flutter", AWS: "a simpler host", GraphQL: "REST", REST: "GraphQL", Pandas: "SQL", Excel: "a database", TensorFlow: "PyTorch", PyTorch: "TensorFlow", LangChain: "calling the model directly", Elasticsearch: "Postgres full-text search", WebSockets: "polling", "GitHub Actions": "a server cron" };
-const altFor = (t, lang) => ALT[t] || (lang === "hi" ? "किसी और विकल्प" : lang === "hinglish" ? "koi aur option" : "something else");
+const altFor = (t, lang) => ALT[t] || w("somethingElse", lang);
 // "I built the settlement engine" → "built the settlement engine"
 export function actions(text) {
   const t = (text || "").replace(/\s+/g, " ");
@@ -97,6 +104,10 @@ export function actions(text) {
   for (const m of t.matchAll(/\bI\s+((?:built|wrote|designed|led|set up|created|changed|fixed|decided|moved|migrated|automated|added|cut|reduced|improved|launched|shipped|implemented|optimi[sz]ed|rewrote|refactored|scaled|deployed|tested|handled|managed|started|made|used|chose|picked|introduced|replaced|split)\b[^.,;!?]{3,60})/gi)) out.push(m[1].trim().replace(/\s+(and|but|so|which|because)\b.*$/i, ""));
   for (const m of t.matchAll(/\bmaine\s+([^.,;!?]{4,60}?)\s+(kiya|kiye|banaya|banayi|likha|use kiya|implement kiya|set up kiya|design kiya|lead kiya|fix kiya)\b/gi)) out.push(m[1].trim() + " " + m[2]);
   for (const m of t.matchAll(/मैंने\s+([^।,.!?]{4,60}?)\s+(किया|बनाया|लिखा|बनाई|इस्तेमाल किया)/g)) out.push(m[1].trim() + " " + m[2]);
+  // Spanish, Portuguese, French, German: what the person says they did, quoted back in follow-ups
+  for (const m of t.matchAll(/(?<![\p{L}])((?:construí|diseñé|desarrollé|implementé|creé|hice|escribí|lideré|automaticé|arreglé|optimicé|migré|añadí|lancé|reduje|mejoré|monté|programé|criei|desenvolvi|implementei|fiz|escrevi|liderei|automatizei|corrigi|otimizei|migrei|adicionei|reduzi|melhorei|montei|programei|coloquei))\s+([^.,;!?]{4,50})/giu)) out.push(m[1] + " " + m[2].trim());
+  for (const m of t.matchAll(/(?<![\p{L}])j['’]ai\s+((?:construit|conçu|développé|implémenté|créé|fait|écrit|dirigé|automatisé|corrigé|optimisé|migré|ajouté|lancé|réduit|amélioré|mis en place|programmé))\s+([^.,;!?]{4,50})/giu)) out.push("j'ai " + m[1] + " " + m[2].trim());
+  for (const m of t.matchAll(/(?<![\p{L}])(?:ich\s+habe|habe\s+ich)\s+([^.,;!?]{4,60}?)\s+(gebaut|entwickelt|implementiert|erstellt|gemacht|geschrieben|geleitet|automatisiert|behoben|optimiert|migriert|hinzugefügt|eingebaut|eingeführt|reduziert|verbessert|programmiert|ergänzt)(?![\p{L}])/giu)) out.push(m[1].trim() + " " + m[2]);
   return out.slice(0, 3);
 }
 const WE_P = /\b(we|our team|the team|humne|hamne|humari team)\b[^.,;!?]{3,50}|हमने[^।,.!?]{3,50}/i;
@@ -109,18 +120,18 @@ const OWN = /\b(i|my|me|maine|mera|meri|mujhe|main)\b|मैं|मैंने|
 const LEARN = /\b(learn|learned|learnt|lesson|next time|differently|realised|realized|would change|seekha|seekhi|sikha|alag karta|alag karti|agli baar)\b|सीखा|सीखी|सबक|अलग करता|अलग करती|अगली बार/i;
 export function judge(answer, q, ctx = {}) {
   const t = answer || "", w = words(t), n = w.length, l = t.toLowerCase();
-  const own = (l.match(OWN) || []).length, we = (l.match(WE) || []).length;
+  const own = (l.match(OWN) || []).length + lxCount("own", l), we = (l.match(WE) || []).length + lxCount("we", l);
   const key = [q.about, ...(q.keys || [])].filter(Boolean).map((k) => k.toLowerCase());
   const relevant = ctx.follow || !key.length || key.some((k) => l.includes(k.split(/[ ,]/)[0])) || n > 25 && !ctx.otherAbout;
   const c = claims(t), tech = techsIn(t), act = actions(t);
   const uniq = new Set(w.map((x) => x.toLowerCase())).size;
   const m = {
-    specific: n >= 25 && (EXAMPLE.test(t) || c.length > 0 || act.length > 0 || tech.length > 0),
+    specific: n >= 25 && (EXAMPLE.test(t) || lx("example").test(l) || c.length > 0 || act.length > 0 || tech.length > 0),
     numbers: c.length > 0,
     ownership: own > 0 && !(we >= 3 && we > own * 1.5),
-    reasoning: REASON.test(t),
-    outcome: OUTCOME.test(t),
-    learned: LEARN.test(t),
+    reasoning: REASON.test(t) || lx("reason").test(l),
+    outcome: OUTCOME.test(t) || lx("outcome").test(l),
+    learned: LEARN.test(t) || lx("learn").test(l),
     relevant,
     padded: n > 60 && uniq / n < 0.45,
     long: n > 230,
@@ -153,7 +164,8 @@ const F = {
   pointBackM: { hinglish: ["Yeh zyada {x} ke baare mein tha. Main {y} ke baare mein pooch raha tha. Uske baare mein batao?"], hi: ["यह ज़्यादा {x} के बारे में था। मैं {y} के बारे में पूछ रहा था। उसके बारे में बताइए?"] }
 };
 const fl = (key, lang, p, asked) => {
-  const opts = (F[key][lang] || F[key].en).map((s) => fmt(s, p)).filter((s) => !asked.has(norm(s)));
+  if (!F[key]) return null;
+  const opts = (F[key][lang] || (key.endsWith("M") ? null : F[key].en) || []).map((s) => fmt(s, p)).filter((s) => !asked.has(norm(s)));
   return opts[0] || null;
 };
 export const norm = (s) => (s || "").toLowerCase().replace(/[^\p{L}\p{M}\d ]+/gu, "").replace(/\s+/g, " ").trim();
@@ -174,7 +186,7 @@ const M = {
   back: { en: "Back to the question: {x}", hinglish: "Wapas question pe: {x}", hi: "वापस सवाल पर: {x}" },
   rude: { en: "Let's keep it professional, please.", hinglish: "Chaliye, professional rakhte hain.", hi: "चलिए, बात पेशेवर तरीक़े से रखते हैं।" },
   offtopic: { en: ["Ha, fair enough. Let's bring it back to the interview though.", "Maybe after the interview! For now, let's stay with the question."], hinglish: ["Haha, theek hai. Par chalo interview pe wapas aate hain.", "Woh interview ke baad! Abhi question pe rehte hain."], hi: ["हाहा, ठीक है। पर चलिए इंटरव्यू पर वापस आते हैं।", "वह इंटरव्यू के बाद! अभी सवाल पर रहते हैं।"] },
-  otherLang: { en: "I can do this in English, Hinglish or Hindi. Could you answer in one of those?", hinglish: "Main English, Hinglish ya Hindi mein kar sakti hoon. Inme se kisi mein answer karoge?", hi: "मैं अंग्रेज़ी, हिंग्लिश या हिन्दी में बात कर सकती हूँ। इनमें से किसी में जवाब देंगे?" },
+  otherLang: { en: "I can do this in English, Spanish, Portuguese, French, German, Hinglish or Hindi. Could you answer in one of those? You can also switch the language at the top of the page.", hinglish: "Main English, Spanish, Portuguese, French, German, Hinglish ya Hindi mein kar sakti hoon. Inme se kisi mein answer karoge? Page ke upar se language bhi badal sakte ho.", hi: "मैं अंग्रेज़ी, स्पैनिश, पुर्तगाली, फ़्रेंच, जर्मन, हिंग्लिश या हिन्दी में बात कर सकती हूँ। क्या आप इनमें से किसी में जवाब देंगे? पेज के ऊपर से भाषा भी बदल सकते हैं।" },
   switched: { en: "Sure, let's continue in English.", hinglish: "Theek hai, Hinglish mein continue karte hain.", hi: "ठीक है, हिन्दी में जारी रखते हैं।" },
   fillerNudge: { en: "Take your time. Would you like me to put the question another way?", hinglish: "Aaram se. Kya main question doosre tareeke se poochun?", hi: "आराम से। क्या मैं सवाल दूसरे तरीक़े से पूछूँ?" },
   checkIn: { en: "Take your time, or shall I rephrase it?", hinglish: "Time lo, ya main question rephrase karun?", hi: "समय लीजिए, या मैं सवाल दूसरे शब्दों में पूछूँ?" },
@@ -183,23 +195,24 @@ const M = {
 };
 const male = (lang, persona) => persona && persona.gender === "m" && lang !== "en";
 export function line(key, lang, p = {}, persona) {
-  const k = male(lang, persona) && M[key + "M"] ? key + "M" : key;
-  const v = M[k][lang] || M[k].en;
-  return fmt(Array.isArray(v) ? vary(k + lang, v) : v, p);
+  const mv = male(lang, persona) && M[key + "M"] && M[key + "M"][lang];
+  const v = mv || (M[key][lang] ?? M[key].en);
+  return fmt(Array.isArray(v) ? vary(key + (mv ? "M" : "") + lang, v) : v, p);
 }
 // honest, short answers to questions about the interview itself
 const ASK = [
-  [/record/i, { en: "No, I don't record anything. The transcript stays on your device.", hinglish: "Nahi, main kuch record nahi karti. Transcript aapke device pe hi rehta hai.", hi: "नहीं, मैं कुछ रिकॉर्ड नहीं करती। ट्रांसक्रिप्ट आपके डिवाइस पर ही रहता है।" }],
-  [/round/i, { en: "This is one practice round. Real companies vary, so ask the recruiter about their process.", hinglish: "Yeh ek practice round hai. Real companies mein alag hota hai, toh recruiter se process pooch lena.", hi: "यह एक प्रैक्टिस राउंड है। असली कंपनियों में अलग होता है, तो रिक्रूटर से प्रक्रिया पूछ लीजिए।" }],
-  [/human|real|bot|robot|\bai\b|who are you|kaun|कौन/i, { en: "I'm a practice interviewer, software running in your browser, not a real person.", hinglish: "Main ek practice interviewer hoon, aapke browser mein chalne wala software, real insaan nahi.", hi: "मैं एक प्रैक्टिस इंटरव्यूअर हूँ, आपके ब्राउज़र में चलने वाला सॉफ़्टवेयर, असली इंसान नहीं।" }],
-  [/salary|ctc|package|pay/i, { en: "I can't speak to real pay here. Check the posting, or ask the recruiter at the right stage.", hinglish: "Real salary ke baare mein main nahi bata sakti. Posting dekho ya sahi stage pe recruiter se poocho.", hi: "असली वेतन के बारे में मैं नहीं बता सकती। विज्ञापन देखिए या सही समय पर रिक्रूटर से पूछिए।" }],
-  [/how (am i|did i)|kaisa/i, { en: "You'll get detailed feedback at the end. For now, keep going.", hinglish: "End mein detailed feedback milega. Abhi continue karo.", hi: "आख़िर में विस्तार से फ़ीडबैक मिलेगा। अभी जारी रखिए।" }],
-  [/long|next/i, { en: "We'll go until the timer runs out, then you'll see your feedback.", hinglish: "Timer khatam hone tak chalega, phir aapka feedback aayega.", hi: "टाइमर ख़त्म होने तक चलेगा, फिर आपका फ़ीडबैक आएगा।" }],
-  [/about you|and you/i, { en: "I'm doing well, thanks for asking! But today is about you.", hinglish: "Main badhiya, poochne ke liye thanks! Par aaj baat aapki hai.", hi: "मैं ठीक हूँ, पूछने के लिए धन्यवाद! पर आज बात आपकी है।" }]
+  [/record|grab|enregistr|aufzeichn|aufnehm|aufgenommen|grava/i, { en: "No, I don't record anything. The transcript stays on your device.", hinglish: "Nahi, main kuch record nahi karti. Transcript aapke device pe hi rehta hai.", hi: "नहीं, मैं कुछ रिकॉर्ड नहीं करती। ट्रांसक्रिप्ट आपके डिवाइस पर ही रहता है।" }],
+  [/round|ronda|rodada|etapa|tour|étape|runde/i, { en: "This is one practice round. Real companies vary, so ask the recruiter about their process.", hinglish: "Yeh ek practice round hai. Real companies mein alag hota hai, toh recruiter se process pooch lena.", hi: "यह एक प्रैक्टिस राउंड है। असली कंपनियों में अलग होता है, तो रिक्रूटर से प्रक्रिया पूछ लीजिए।" }],
+  [/human|real|bot|robot|\bai\b|who are you|kaun|कौन|humano|humain|mensch|persona real|pessoa real|\bia\b|quién eres|quem é você|qui êtes|wer sind sie|wer bist du/i, { en: "I'm a practice interviewer, software running in your browser, not a real person.", hinglish: "Main ek practice interviewer hoon, aapke browser mein chalne wala software, real insaan nahi.", hi: "मैं एक प्रैक्टिस इंटरव्यूअर हूँ, आपके ब्राउज़र में चलने वाला सॉफ़्टवेयर, असली इंसान नहीं।" }],
+  [/salary|ctc|package|pay|salario|sueldo|salário|salaire|rémunération|gehalt/i, { en: "I can't speak to real pay here. Check the posting, or ask the recruiter at the right stage.", hinglish: "Real salary ke baare mein main nahi bata sakti. Posting dekho ya sahi stage pe recruiter se poocho.", hi: "असली वेतन के बारे में मैं नहीं बता सकती। विज्ञापन देखिए या सही समय पर रिक्रूटर से पूछिए।" }],
+  [/how (am i|did i)|kaisa|cómo (lo )?(estoy|voy)|como (estou|fui)|comment je (m.en sors|suis)|wie (mache ich|war ich)/i, { en: "You'll get detailed feedback at the end. For now, keep going.", hinglish: "End mein detailed feedback milega. Abhi continue karo.", hi: "आख़िर में विस्तार से फ़ीडबैक मिलेगा। अभी जारी रखिए।" }],
+  [/long|next|dura|durée|lange|próxim|siguiente|prochain|nächste/i, { en: "We'll go until the timer runs out, then you'll see your feedback.", hinglish: "Timer khatam hone tak chalega, phir aapka feedback aayega.", hi: "टाइमर ख़त्म होने तक चलेगा, फिर आपका फ़ीडबैक आएगा।" }],
+  [/about you|and you|y (tú|usted)|e você|et vous|et toi|und (du|sie)\b/i, { en: "I'm doing well, thanks for asking! But today is about you.", hinglish: "Main badhiya, poochne ke liye thanks! Par aaj baat aapki hai.", hi: "मैं ठीक हूँ, पूछने के लिए धन्यवाद! पर आज बात आपकी है।" }]
 ];
+const ASKDEF = { en: "Good question. I can't speak for a real company, but do ask it in the actual interview.", hinglish: "Achha question hai. Real company ke liye main nahi bol sakti, par actual interview mein zaroor poochna.", hi: "अच्छा सवाल है। असली कंपनी के बारे में मैं नहीं कह सकती, पर असली इंटरव्यू में ज़रूर पूछिए।" };
 export function answerAsk(text, lang) {
   for (const [re, v] of ASK) if (re.test(text)) return v[lang] || v.en;
-  return { en: "Good question. I can't speak for a real company, but do ask it in the actual interview.", hinglish: "Achha question hai. Real company ke liye main nahi bol sakti, par actual interview mein zaroor poochna.", hi: "अच्छा सवाल है। असली कंपनी के बारे में मैं नहीं कह सकती, पर असली इंटरव्यू में ज़रूर पूछिए।" }[lang];
+  return tx(ASKDEF, lang);
 }
 const MALE_FIX = (s, lang, persona) => (male(lang, persona) ? s.replace(/\bsakti\b/g, "sakta").replace(/\bkarti hoon\b/g, "karta hoon").replace(/\bpoochti hoon\b/g, "poochta hoon").replace(/सकती/g, "सकता").replace(/करती/g, "करता").replace(/पूछती/g, "पूछता") : s);
 export const forPersona = MALE_FIX;
@@ -222,8 +235,8 @@ const HINT = {
   hr: { en: "a one-line honest answer is enough.", hinglish: "Ek line ka honest answer kaafi hai.", hi: "एक वाक्य का ईमानदार जवाब काफ़ी है।" }
 };
 const group = (q) => (q.project ? "project" : ["behavioural", "founder"].includes(q.kind) ? "behavioural" : ["role", "skill", "job", "gap", "domain"].includes(q.kind) ? "role" : ["company"].includes(q.kind) ? "company" : q.kind === "open" ? "open" : q.kind === "hr" ? "hr" : q.kind === "resume" ? "project" : "role");
-export function rephrase(q, lang) { const g = group(q), v = SIMPLE[g]; return fmt(v[lang] || v.en, { x: q.about || (lang === "en" ? "that project" : lang === "hi" ? "उस प्रोजेक्ट" : "us project") }); }
-export function hint(q, lang) { const g = group(q), v = HINT[g]; return fmt(v[lang] || v.en, { x: q.about || (lang === "en" ? "it" : lang === "hi" ? "उस" : "us") }); }
+export function rephrase(q, lang) { const g = group(q), v = SIMPLE[g]; return fmt(v[lang] || v.en, { x: q.about || w("thatProject", lang) }); }
+export function hint(q, lang) { const g = group(q), v = HINT[g]; return fmt(v[lang] || v.en, { x: q.about || w("it", lang) }); }
 
 // ---------- the cross-question loop ----------
 // a thread is one main question and everything that follows on it
@@ -232,7 +245,7 @@ export function newThread(q, at) { return { q, at, turns: [], types: new Set(), 
 function needed(q, style, persona) {
   let d = style === "tough" ? 3 : style === "friendly" ? 1 : 2;
   if (q.kind === "hr" || q.kind === "company" || q.yesno) d = Math.min(d, 1);
-  if (persona && persona.id === "rohan" && ["role", "skill", "resume", "job"].includes(q.kind)) d += 1;
+  if (persona && persona.kind === "eng" && ["role", "skill", "resume", "job"].includes(q.kind)) d += 1;
   if (q.kind === "open") d = Math.min(d, 1);
   return d;
 }
@@ -288,10 +301,10 @@ export function next(thread, answer, o) {
   if (cl) tries.push(() => pick(/\b(from|to|se)\b|से/.test(cl) ? "claimRange" : "claim", { x: cl }, "c:" + cl));
   if (!m.specific) tries.push(() => pick("example", { x: act || firstWords }));
   if (!m.outcome && act) tries.push(() => pick("outcome", { x: act }));
-  if (tech && (persona ? persona.id !== "meera" : true)) tries.push(() => pick("tech", { x: tech, y: altFor(tech, lang) }, "t:" + tech));
+  if (tech && (persona ? persona.kind !== "hr" : true)) tries.push(() => pick("tech", { x: tech, y: altFor(tech, lang) }, "t:" + tech));
   // one level deeper each time: how → why → what if
   if (act) {
-    const ladder = persona && persona.id === "ananya" ? ["how", "tradeoff", "why", "wrong", "again"] : persona && persona.id === "meera" ? ["how", "people", "wrong", "again"] : ["how", "why", "scale", "wrong", "again"];
+    const ladder = persona && persona.kind === "prod" ? ["how", "tradeoff", "why", "wrong", "again"] : persona && persona.kind === "hr" ? ["how", "people", "wrong", "again"] : ["how", "why", "scale", "wrong", "again"];
     for (const t of ladder) tries.push(() => pick(t, { x: t === "scale" ? (q.about || act) : act }));
   }
   if (!m.learned && (q.kind === "behavioural" || q.kind === "founder")) tries.push(() => pick("again", { x: act || firstWords }));
@@ -305,15 +318,17 @@ export function next(thread, answer, o) {
 // or job, or the person said it in this interview. unknownNames returns the
 // names in a line that come from nowhere (empty = fine). `allowed` is a list of
 // names, or { names, said } where said is what the person said.
-const KIND = "project|projects|app|application|tool|system|platform|website|site|dashboard|bot|portal|product|startup|प्रोजेक्ट|ऐप";
+const KIND = "project|projects|app|application|tool|system|platform|website|site|dashboard|bot|portal|product|startup|प्रोजेक्ट|ऐप|proyecto|proyectos|aplicación|herramienta|sistema|plataforma|projeto|projetos|aplicativo|ferramenta|projet|projets|outil|système|plateforme|projekt|projekte|anwendung|werkzeug|plattform";
 const MENTION = [
   new RegExp("([A-Za-z][\\w.+#'-]*(?:\\s+[A-Za-z0-9][\\w.+#'-]*){0,4})\\s+(" + KIND + ")\\b", "gi"),
   new RegExp("\\b(?:project|app|tool|product)\\s+(?:called|named)\\s+\"?([A-Za-z][\\w.+#'-]*(?:\\s+[A-Za-z0-9][\\w.+#'-]*){0,3})", "gi"),
-  new RegExp("([A-Za-z][\\w.+#'-]*(?:\\s+[A-Za-z0-9][\\w.+#'-]*){0,3})\\s+(?:wala|vala|waala)\\s+(?:project|app)\\b", "gi")
+  new RegExp("([A-Za-z][\\w.+#'-]*(?:\\s+[A-Za-z0-9][\\w.+#'-]*){0,3})\\s+(?:wala|vala|waala)\\s+(?:project|app)\\b", "gi"),
+  // "el proyecto Ledgerly", "le projet Ledgerly", "o projeto Ledgerly", "das Projekt Ledgerly": the name comes after
+  new RegExp("(?<![\\p{L}])(?:[pP]royectos?|[pP]rojets?|[pP]rojetos?|[pP]rojekte?s?|[aA]plicación|[aA]plicativo|[oO]util|[hH]erramienta|[fF]erramenta|[pP]lataforma|[pP]lateforme|[pP]lattform)\\s+[«„\"“]?(\\p{Lu}[\\p{L}\\d.+#'-]*(?:\\s+\\p{Lu}[\\p{L}\\d.+#'-]*){0,3})", "gu")
 ];
 // words that end a name run, and plain descriptions that aren't names
-const STOP = new Set("of the a an in on at for with to and or but your my our their his her this that these those one any each every some which what whose me you aapke aapka aapki apne apna mere meri mera is us kis ka ki ke ko se mein me par about from into by as it its was were agar aaj ek koi yeh ye woh wo jo jab toh to kya kaise kaunsa hai hain tha thi ho banana banaya maine aapne humne".split(" "));
-const GEN = new Set("last first second third other same best main biggest hardest toughest favourite favorite recent current previous personal side college university school class course team group final year major minor capstone semester academic hackathon own real specific whole entire single new old big small entire internship intern freelance open source opensource web mobile android ios desktop full stack fullstack backend frontend sabse achha pichhla aakhri bada chhota".split(" "));
+const STOP = new Set("de del la el los las un una en con para por tu su sus mi mis este esta ese esa le les des du ton ta tes votre vos ce cette dans avec pour sur os as um uma do da dos das no na seu sua seus suas meu minha esse essa der die das den dem ein eine einen einem einer im am ihr ihre ihrem ihren dein deine mein meine dieses diese diesem mit für von zu bei auf über of the a an in on at for with to and or but your my our their his her this that these those one any each every some which what whose me you aapke aapka aapki apne apna mere meri mera is us kis ka ki ke ko se mein me par about from into by as it its was were agar aaj ek koi yeh ye woh wo jo jab toh to kya kaise kaunsa hai hain tha thi ho banana banaya maine aapne humne".split(" "));
+const GEN = new Set("to-do todo chat url shortener weather calculator último última primer primera personal universidad final dernier dernière premier première personnel personnelle letzte letzten letztes erste ersten persönliches universität abschluss fin de curso tcc last first second third other same best main biggest hardest toughest favourite favorite recent current previous personal side college university school class course team group final year major minor capstone semester academic hackathon own real specific whole entire single new old big small entire internship intern freelance open source opensource web mobile android ios desktop full stack fullstack backend frontend sabse achha pichhla aakhri bada chhota".split(" "));
 export function unknownNames(text, allowed = []) {
   const names = (Array.isArray(allowed) ? allowed : allowed.names || []).filter(Boolean).map((a) => a.toLowerCase().trim());
   const said = (Array.isArray(allowed) ? [] : allowed.said || []).filter(Boolean).join(" \n ").toLowerCase();
@@ -370,12 +385,14 @@ export function silenceNeeded(text) {
   const t = (text || "").trim(), n = words(t).length;
   if (!n) return Infinity;
   let ms;
-  if (n <= 5 && /^(yes|no|yeah|yep|nope|sure|correct|right|exactly|absolutely|haan|han|ha|nahi|nahin|ji|bilkul|हाँ|हां|नहीं|जी|बिल्कुल)\b/i.test(t)) ms = 2300;
+  if (n <= 5 && (/^(yes|no|yeah|yep|nope|sure|correct|right|exactly|absolutely|haan|han|ha|nahi|nahin|ji|bilkul|हाँ|हां|नहीं|जी|बिल्कुल)\b/i.test(t) || lx("yes").test(t.split(/\s+/)[0]) || lx("no").test(t.split(/\s+/)[0]))) ms = 2300;
   else if (n < 10) ms = 4800;
   else if (n < 20) ms = 3600;
   else if (n < 40) ms = 2800;
   else ms = 2300;
-  if (UNFINISHED.test(t) || UNFINISHED_HI.test(t)) ms += n < 10 ? 3500 : 2500;
-  if (THINKING.test(t.split(/\s+/).slice(-8).join(" "))) ms += 8000;
+  if (UNFINISHED.test(t) || UNFINISHED_HI.test(t) || lxEnd("unfinished").test(t)) ms += n < 10 ? 3500 : 2500;
+  const tail = t.split(/\s+/).slice(-8).join(" ");
+  if (THINKING.test(tail) || lx("think").test(tail)) ms += 8000;
   return ms;
 }
+reg("convo.F", F); reg("convo.M", M); reg("convo.ASK", ASK); reg("convo.SIMPLE", SIMPLE); reg("convo.HINT", HINT); reg("convo.ASKDEF", ASKDEF);
