@@ -12,6 +12,7 @@ import { intentOf, langOf, newThread, next, line, answerAsk, rephrase, hint, nor
 import { extractProjects, techIn, nameOK } from "./projects.js";
 import { readBucket, profile, match, summary, questions as bucketQs, readiness } from "./buckets.js";
 import * as store from "./store.js";
+import { startCounting, countEvent } from "./count.js";
 import { fetchJob } from "./job.js";
 
 const $ = (id) => document.getElementById(id);
@@ -34,6 +35,7 @@ if (!st.locale) st.locale = guess.locale;
 if (!PERSONAS[st.persona] || PERSONAS[st.persona].set !== st.region) st.persona = counterpart(PERSONAS[st.persona] ? st.persona : "meera", st.region);
 applyUI(st.lang);
 setLexLang(st.lang);
+startCounting();
 const accent = (lang) => (lang === "en" && st.region === "india" ? "en-IN" : st.locale);
 const recLang = (lang = st.lang) => speechLang(lang, "rec", accent(lang));
 const ttsLang = (lang = st.lang) => speechLang(lang, "tts", accent(lang));
@@ -124,6 +126,7 @@ async function useFile(f) {
   } finally { drop.classList.remove("is-busy"); pipState($("pip-hero"), "idle"); }
 }
 function setResume(R, name, projects) {
+  countEvent("resume-added");
   R.file = name;
   R.projects = (projects || extractProjects(R)).map((p) => (p.name && !nameOK(p.name) && !p.added ? { ...p, name: "", unnamed: true } : p));
   st.resume = R; st.noResume = false;
@@ -158,6 +161,7 @@ const FB_ORIGINS = LOCAL ? [FB, "http://127.0.0.1:8000"] : [FB];
 function decodeSafe(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
 const hp = new URLSearchParams((location.hash.split("?")[1] || ""));
 const fromFb = hp.get("from") === "fb" && !!window.opener;
+if (hp.get("from") === "fb") countEvent("from-fledgeboard");
 const preBucket = hp.get("bucket") || "";
 if (hp.get("job")) sessionStorage.setItem("fbi_job", decodeSafe(hp.get("job")));
 if (fromFb && (hp.get("cv") === "1" || hp.get("bk") === "1" || preBucket)) {
@@ -229,6 +233,7 @@ async function useBucket(b) {
   const usable = read.jobs.filter((j) => j.text || j.title);
   if (!usable.length) { note.textContent = ""; const e = $("bk-err"); e.textContent = ui("bkUnreadable"); e.hidden = false; return; }
   st.bucket = { id: b.id, name: b.name, jobs: usable, total: read.total, prof: profile(usable) };
+  countEvent("bucket-used");
   note.textContent = ui(usable.length > 1 ? "bkUsingN" : "bkUsing1", { x: b.name, n: usable.length }) + (read.total > usable.length ? " " + ui("bkOfTotal", { n: read.total }) : "") + (read.failed ? " " + ui("bkFailed", { n: read.failed }) : "") + " " + ui("bkNext");
   $("bk-list").hidden = true;
   if (!$("role").value && st.bucket.prof.familyName) $("role").value = st.bucket.prof.familyName;
@@ -624,6 +629,7 @@ const face = () => $("face-talk");
 const CUE = 1100; // the ui("gotItShort") ring before an automatic end
 
 async function startInterview() {
+  countEvent("interview-started"); countEvent("language-" + st.lang);
   $("ui-lang").disabled = true;
   if (talking || starting) return;
   starting = true;
@@ -1118,7 +1124,7 @@ async function endInterview(silent) {
   const id = S.id, brain = st.brain, sess = S;
   const saved = store.save(sess);
   if (!saved) { kept[id] = sess; toast(ui("storageFull")); }
-  if (!silent) location.hash = "#/report/" + id;
+  if (!silent) { location.hash = "#/report/" + id; countEvent("interview-finished"); }
   else if (saved) toast(ui("savedHist"));
   if (brain.tier > 1) {
     writing.add(id);

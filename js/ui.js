@@ -280,6 +280,7 @@ export const UI_EN = {
   "alDeleteIv": "Delete this interview",
   "nOfMJobs": "{n} of {m} jobs",
   "aiBy": "by {x}, on your device",
+  "countNote": "Counts visits anonymously (no cookies).",
   "tryAgain": "Try again",
   "oneJob": "1 job",
   "nJobs": "{n} jobs",

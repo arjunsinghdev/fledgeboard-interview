@@ -680,6 +680,7 @@ export default {
     }
   },
   ui: {
+    "countNote": "Zählt Besuche anonym (ohne Cookies).",
     "tryAgain": "Erneut versuchen",
     "oneJob": "1 Stelle",
     "nJobs": "{n} Stellen",

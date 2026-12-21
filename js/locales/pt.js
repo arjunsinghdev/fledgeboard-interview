@@ -537,6 +537,7 @@ export default {
     }
   },
   ui: {
+    "countNote": "Conta as visitas de forma anônima (sem cookies).",
     "tryAgain": "Tentar de novo",
     "oneJob": "1 vaga",
     "nJobs": "{n} vagas",

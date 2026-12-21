@@ -360,6 +360,7 @@ export default {
     }
   },
   ui: {
+    "countNote": "Compte les visites de façon anonyme (sans cookies).",
     "tryAgain": "Réessayer",
     "oneJob": "1 offre",
     "nJobs": "{n} offres",
