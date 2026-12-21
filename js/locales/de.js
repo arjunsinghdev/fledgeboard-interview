@@ -680,6 +680,10 @@ export default {
     }
   },
   ui: {
+    "brain": "Interviewer:",
+    "tierStandard": "Standard",
+    "tierChrome": "Klüger, in Chrome integriert",
+    "tierLLM": "Am klügsten, auf dieses Gerät geladen",
     "accurateSlow": "Dieses Gerät war zu langsam, daher ist genaues Zuhören für den Rest des Interviews aus. Die Spracherkennung des Browsers wird verwendet.",
     "accurateLabel": "Genaues Zuhören (Englisch)",
     "accurateWhy": "Ein kleines Sprachmodell läuft auf diesem Gerät und schreibt jede Antwort aus ihrer Aufnahme neu. Es wird einmal heruntergeladen (etwa 90 MB) und braucht pro Antwort etwa eine Sekunde mehr.",
@@ -919,7 +923,6 @@ export default {
     "jobFail": "Stelle nicht lesbar: {x}. Fügen Sie die Beschreibung ein.",
     "llmFail": "Start fehlgeschlagen: {x}. Das Interview funktioniert auch ohne.",
     "planIn": "Auf {x}.",
-    "brain": "Logik:",
     "setIndia": "Indien",
     "setIntl": "International",
     "roundIndiaNote": "Indien",

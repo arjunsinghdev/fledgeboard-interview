@@ -360,6 +360,10 @@ export default {
     }
   },
   ui: {
+    "brain": "Recruteur :",
+    "tierStandard": "Standard",
+    "tierChrome": "Plus fin, intégré à Chrome",
+    "tierLLM": "Le plus fin, téléchargé sur cet appareil",
     "accurateSlow": "Cet appareil a mis trop de temps, l’écoute précise est donc désactivée pour le reste de l’entretien. L’écoute du navigateur est utilisée.",
     "accurateLabel": "Écoute précise (anglais)",
     "accurateWhy": "Un petit modèle vocal tourne sur cet appareil et réécrit chaque réponse à partir de son audio. Il se télécharge une fois (environ 90 Mo) et ajoute environ une seconde par réponse.",
@@ -599,7 +603,6 @@ export default {
     "jobFail": "Impossible de lire cette offre : {x}. Collez plutôt la description.",
     "llmFail": "Elle n'a pas pu démarrer : {x}. L'entretien fonctionne sans.",
     "planIn": "En {x}.",
-    "brain": "Moteur :",
     "setIndia": "Inde",
     "setIntl": "International",
     "roundIndiaNote": "Inde",

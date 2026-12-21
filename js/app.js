@@ -45,6 +45,8 @@ if (st.pace !== "own") st.pace = "auto";
 // the interviewer as heard: if the chosen voice is plainly the other gender (a language with no voice
 // of theirs), lines follow the voice's gender and the intro gives no name
 const voiceGender = () => { const v = st.voice && allVoices().find((x) => x.name === st.voice); return v ? genderOf(v) : ""; };
+// the reply tier as people see it: what it does, not how
+const tierLabel = () => ui(st.brain.tier === 3 ? "tierLLM" : st.brain.tier === 2 ? "tierChrome" : "tierStandard");
 const persona = () => { const p = PERSONAS[st.persona], g = voiceGender(); return g && g !== p.gender ? { ...p, name: ANON_NAME[p.kind] || ANON_NAME.hr, gender: g, anon: true } : p; };
 const badNames = []; // anything said that names a project from nowhere (should stay empty)
 
@@ -64,11 +66,15 @@ const VIEWS = ["home", "check", "setup", "talk", "report", "history"];
 function route() {
   const h = location.hash.replace(/^#\/?/, "");
   let [name, arg] = h.split(/[/?]/);
+  const asked = name;
   if (!VIEWS.includes(name)) name = "home";
   if (talking && name !== "talk") { endInterview(true); }
   if (name === "talk" && !talking) name = st.resume || st.noResume ? "setup" : "home";
   if (name === "check" && !st.resume) name = "home";
   if (name === "setup" && !st.resume && !st.noResume) name = "home";
+  // a page sent elsewhere (setup after a reload, with nothing chosen yet) gets that page's address,
+  // so the next click that asks for it is a change the router hears
+  if (VIEWS.includes(asked) && asked !== name && name === "home") history.replaceState(null, "", location.pathname + location.search + "#/");
   for (const v of VIEWS) $("v-" + v).hidden = v !== name;
   if (name === "home") drawHome();
   if (name === "check") drawCheck();
@@ -367,7 +373,8 @@ function setLang(v, manual) {
   st.lang = v; setLexLang(v);
   if (manual) store.setPref("lang", v);
   // Hindi and Hinglish bring the Indian interviewers, the European languages the international ones
-  const want = LANGS[v].region === "india" ? "india" : v === "en" ? st.region : "intl";
+  const mine = store.pref("regionMine", null) || guess.region;
+  const want = LANGS[v].region === "india" ? "india" : v === "en" ? mine : "intl";
   if (want !== st.region) setRegion(want, false);
   applyUI(v);
   $("ui-lang").value = v;
@@ -379,6 +386,7 @@ function setLang(v, manual) {
 }
 function setRegion(r, manual) {
   st.region = r; store.setPref("region", r);
+  if (manual) store.setPref("regionMine", r); // what the person chose, kept apart from what a language implied
   st.persona = counterpart(st.persona, r); store.setPref("persona", st.persona);
   st.voicePicked = false;
   if (manual && setupReady) { fillRounds(); drawSets(); drawPersonas(); paintPersona(); fillVoices(); drawPlan(); recOptions(); }
@@ -637,7 +645,7 @@ function drawPlan() {
 // which interviewer runs: honest about it
 async function tiers() {
   const now = $("tier-now"), opts = $("tier-opts");
-  const paint = () => { now.textContent = ""; now.append(el("span", "tier__dot t" + st.brain.tier), " " + ui("brain") + " ", el("b", null, st.brain.name)); };
+  const paint = () => { now.textContent = ""; now.append(el("span", "tier__dot t" + st.brain.tier), " " + ui("brain") + " ", el("b", null, tierLabel())); };
   paint();
   const [b, g, cached] = await Promise.all([builtIn(), gpu(), modelCached()]);
   opts.textContent = "";
@@ -706,7 +714,7 @@ async function begin() {
     id: "s" + Date.now().toString(36), started: Date.now(), minutes: st.minutes, style: st.style, lang: st.lang, langName: LANGS[st.lang].label,
     persona: p.id, personaName: p.name, round: P.round, roundName: ui("round_" + P.round), company, pace: st.pace, region: st.region,
     roleName: roleText || roleName(role, st.lang), job: st.job ? { title: st.job.title, company: st.job.company, text: st.job.text.slice(0, 6000), key: st.job.key } : null,
-    bucket: bkInfo, resumeName: st.resume ? st.resume.file : "", tierName: st.brain.name, turns: [], threads: [], ended: 0
+    bucket: bkInfo, resumeName: st.resume ? st.resume.file : "", tierName: tierLabel(), turns: [], threads: [], ended: 0
   };
   await st.brain.configure({ style: st.style, lang: st.lang, persona: p });
   st.brain.forget();
@@ -718,7 +726,7 @@ async function begin() {
   for (const v of VIEWS) $("v-" + v).hidden = v !== "talk";
   mountFace(face(), p.id);
   $("t-name").textContent = p.name; $("t-role").textContent = pText(p, "role", st.lang);
-  $("t-tier").textContent = st.brain.name;
+  $("t-tier").textContent = tierLabel();
   setPace(st.pace);
   setMode(typed);
   if (st.cam) {

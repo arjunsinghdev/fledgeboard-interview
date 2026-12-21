@@ -55,7 +55,7 @@ const SYSTEM = (o) => `${o.persona && o.persona.anon ? `Never give yourself a na
 
 // one interviewer, whichever tier it is
 export class Brain {
-  constructor() { this.tier = 1; this.name = "Rules (no AI)"; this.session = null; this.engine = null; this.o = { style: "realistic", lang: "en", persona: null }; }
+  constructor() { this.tier = 1; this.name = "Standard"; this.session = null; this.engine = null; this.o = { style: "realistic", lang: "en", persona: null }; }
   // persona, language and style for the next interview (a new built-in session picks them up)
   async configure(o) {
     const key = (x) => JSON.stringify([x.style, x.lang, x.persona && x.persona.id, x.persona && x.persona.gender, x.persona && x.persona.anon]);

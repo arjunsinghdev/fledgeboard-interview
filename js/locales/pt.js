@@ -537,6 +537,10 @@ export default {
     }
   },
   ui: {
+    "brain": "Entrevistador:",
+    "tierStandard": "Padrão",
+    "tierChrome": "Mais inteligente, embutido no Chrome",
+    "tierLLM": "O mais inteligente, baixado neste dispositivo",
     "accurateSlow": "Este dispositivo demorou demais, então a escuta precisa fica desligada pelo resto da entrevista. A escuta do próprio navegador é usada.",
     "accurateLabel": "Escuta precisa (inglês)",
     "accurateWhy": "Um pequeno modelo de voz roda neste dispositivo e reescreve cada resposta a partir do áudio. Ele é baixado uma vez (cerca de 90 MB) e acrescenta cerca de um segundo por resposta.",
@@ -776,7 +780,6 @@ export default {
     "jobFail": "Não foi possível ler essa vaga: {x}. Cole a descrição.",
     "llmFail": "Não foi possível iniciar: {x}. A entrevista funciona sem isso.",
     "planIn": "Em {x}.",
-    "brain": "Cérebro:",
     "setIndia": "Índia",
     "setIntl": "Internacional",
     "roundIndiaNote": "Índia",
