@@ -2,7 +2,8 @@
 import { readFile, readText, parse } from "./resume.js";
 import { ROLES, ROUNDS, INDIA_ROUNDS, roleOf, roleName, plan, checkResume, jobSkills, ack, thinking, roundFor } from "./planner.js";
 import { report, asText, threads, wordCount } from "./analyze.js";
-import { canListen, canSpeak, loadVoices, onVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, voicesFor, speak, cancelSpeech, openMic, micLevel, closeMic, Listener, localStatus, installLocal } from "./voice.js";
+import { canListen, canSpeak, loadVoices, onVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, voicesFor, speak, cancelSpeech, openMic, micLevel, micStream, closeMic, Listener, localStatus, installLocal, correct } from "./voice.js";
+import { canAccurate, accurateState, onAccurate, prepareAccurate, transcribe, cleanWhisper, startTake, pauseTake, clearTake, takeAudio, endTakes, primeTake, resetSlow } from "./accurate.js";
 import { Brain, builtIn, gpu, modelCached } from "./brain.js";
 import { mountPip, pipState } from "./pip.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_NAME, mountFace, faceState, faceWord, faceLevel } from "./personas.js";
@@ -22,7 +23,7 @@ const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, Math.floor(s 
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 
 const st = {
-  resume: null, job: null, bucket: null, minutes: store.pref("minutes", 30), style: store.pref("style", "realistic"), pace: store.pref("pace", "auto"), review: store.pref("review", false),
+  resume: null, job: null, bucket: null, minutes: store.pref("minutes", 30), style: store.pref("style", "realistic"), pace: store.pref("pace", "auto"), review: store.pref("review", false), accurate: store.pref("accurate", false),
   lang: store.pref("lang", null), region: store.pref("region", null), locale: store.pref("locale", null), persona: store.pref("persona", null), round: store.pref("round", "auto"), voice: "", voicePicked: false,
   micOK: false, cam: false, brain: new Brain(), localRec: false
 };
@@ -460,9 +461,26 @@ function fillVoices() {
   $("voice-test").disabled = !vs.length;
 }
 // on-device speech recognition, where the browser offers it
+// accurate listening: Whisper on this device rewrites each English answer from its audio
+const accurateOn = () => st.accurate && canAccurate() && S && S.lang === "en";
+function accurateNote() {
+  const t = $("acc-t"); if (!t) return;
+  const s = accurateState();
+  t.textContent = !st.accurate ? ui("accurateWhy") : s === "ready" ? ui("accurateReady") : s === "slow" ? ui("accurateSlow") : s === "failed" ? ui("accurateFailed") : s === "loading" ? ui("accurateLoading", { n: Math.round(accurateProgress * 100) }) : ui("accurateWhy");
+}
+let accurateProgress = 0;
+onAccurate((s, p) => { accurateProgress = p; accurateNote(); });
 async function recOptions() {
   const box = $("rec-opts"); box.textContent = "";
   if (!canListen) return;
+  if (st.lang === "en" && canAccurate()) {
+    const lab = el("label", "check"), cb = el("input"); cb.type = "checkbox"; cb.id = "accurate"; cb.checked = st.accurate;
+    lab.append(cb, " " + ui("accurateLabel"));
+    const t = el("p", "fine"); t.id = "acc-t";
+    cb.addEventListener("change", () => { st.accurate = cb.checked; store.setPref("accurate", st.accurate); if (st.accurate) prepareAccurate(); accurateNote(); });
+    box.append(lab, t); accurateNote();
+    if (st.accurate) prepareAccurate();
+  }
   const lang = recLang(), s = await localStatus(lang);
   st.localRec = s === "available";
   if (s === "available") box.appendChild(el("p", "fine", ui("recLocalOn")));
@@ -663,6 +681,7 @@ const CUE = 1100; // the ui("gotItShort") ring before an automatic end
 async function startInterview() {
   countEvent("interview-started"); countEvent("language-" + st.lang);
   $("ui-lang").disabled = true;
+  if (st.accurate && st.lang === "en") { prepareAccurate(); primeTake(); resetSlow(); }
   if (talking || starting) return;
   starting = true;
   try { await begin(); } finally { starting = false; }
@@ -758,7 +777,7 @@ async function speakThen(text, { show, kind = "follow", ackText = "", count } = 
   const my = ++turnId;
   responded = my; clearTimeout(watchdogT);
   phase = "speaking";
-  stopListening(); hideCue();
+  stopListening(); hideCue(); pauseTake();
   if (count) $("t-count").textContent = count;
   const full = (ackText ? ackText + " " : "") + text;
   const bad = unknownNames(full, allowed());
@@ -828,6 +847,7 @@ function listen(carry, afterAside = false) {
   pendingCarry = null;
   // after an aside (like the check-in) the silence clock restarts, but the check-in isn't said again
   listenAt = performance.now(); if (!afterAside) checkedIn = false;
+  if (accurateOn()) { if (!carry && !afterAside) clearTake(); startTake(micStream()); }
   listener = new Listener({
     lang: recLang(S.lang), terms: biasTerms(), local: st.localRec, echo: lastSaid,
     onText: (text) => { if (phase !== "listening" && phase !== "thinking") return; const box = $("t-said"); box.textContent = text; box.scrollTop = box.scrollHeight; },
@@ -879,7 +899,7 @@ function endTick() {
 // a short line while still listening (the mic pauses so it doesn't hear itself)
 async function sayAside(text) {
   const carry = listener ? { text: listener.text(), ms: listener.spokeMs() } : null;
-  stopListening(); pendingCarry = carry;
+  stopListening(); pendingCarry = carry; pauseTake();
   const my = ++turnId; responded = my; phase = "speaking"; setState("talking", ui("speaking"));
   $("t-ack").textContent = text;
   S.turns.push({ who: "them", text, kind: "aside", meta: true });
@@ -903,7 +923,7 @@ async function finishAnswer(skip, auto) {
   if (typed) text = $("t-type").value.trim();
   else if (listener) { spokeMs = listener.spokeMs(); text = listener.text(); }
   $("t-done").disabled = true; $("t-done").classList.remove("is-prominent");
-  if (skip) { stopListening(); return handle({ intent: "skip", text: "", spokeMs, my }); }
+  if (skip) { stopListening(); if (accurateOn()) takeAudio(); return handle({ intent: "skip", text: "", spokeMs, my }); }
   setState("thinking", auto ? ui("gotItShort") : ui("thinking"));
   // after an automatic end the mic stays open a moment: more words merge into the same answer
   if (auto && listener) {
@@ -913,6 +933,16 @@ async function finishAnswer(skip, auto) {
     if (listener && wordCount(listener.text()) > base) return resumeSame();
   }
   if (!typed && listener) { spokeMs = listener.spokeMs(); text = listener.text(); stopListening(); }
+  if (!typed && accurateOn()) {
+    const audio = takeAudio();
+    if (accurateState() === "ready") {
+      setState("thinking", ui("accurateChecking"));
+      const w = cleanWhisper(await transcribe(audio));
+      if (my !== turnId || !talking) return;
+      // trusted unless it heard much less than the live words (a cut-off clip)
+      if (w && (text ? wordCount(w) >= Math.ceil(wordCount(text) * 0.6) : wordCount(w) <= 30)) { S.heardBy = (S.heardBy || 0) + 1; text = correct(w, biasTerms()); }
+    }
+  }
   // optional: check the words before they count
   if (st.review && text && !typed) { text = await reviewText(text); if (my !== turnId || !talking) return; }
   setState("thinking", ui("thinking"));
@@ -1110,7 +1140,7 @@ $("t-skip").addEventListener("click", () => {
 $("t-repeat").addEventListener("click", () => {
   if (!cur || !talking || phase !== "listening") return;
   const carry = listener ? { text: listener.text(), ms: listener.spokeMs() } : null;
-  stopListening(); pendingCarry = carry;
+  stopListening(); pauseTake(); pendingCarry = carry;
   const my = ++turnId;
   phase = "speaking"; $("t-done").disabled = true;
   setState("talking", ui("repeating"));
@@ -1134,6 +1164,7 @@ document.addEventListener("keydown", (e) => {
 
 async function endInterview(silent) {
   $("ui-lang").disabled = false;
+  endTakes();
   if (!talking) return;
   if ((phase === "listening" || phase === "thinking") && answeredTurn !== turnId) {
     const text = typed ? $("t-type").value.trim() : listener ? listener.text() : "";

@@ -132,6 +132,7 @@ export async function openMic() {
   stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   return stream;
 }
+export const micStream = () => stream;
 export function micLevel(onLevel) {
   if (!stream) return () => {};
   ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
@@ -163,6 +164,7 @@ export function closeMic() {
 const EDU = /\b(degree|college|university|universit|graduat\w*|studied|study|studying|studies|semester|sem|engineering|computer science|branch|batch|passed out|pass out|pursuing|completed|final year|third year|second year|first year|fourth year|cgpa|gpa|percentage|marks|iit|nit|bca|mca|b\.?tech|m\.?tech|diploma|campus)\b/i;
 const EDU_FIXES = [
   // "be tech lead", "be tech support" stay as they are
+  [/\bbtec\b/gi, "B.Tech"], [/\bmtec\b/gi, "M.Tech"],
   [/(?<![\p{L}'’])(?:b|be|bee|bi)[ .-]?(?:deck|decks|tech|tek|teck)\b(?![-‐\w])(?! (?:lead|leads|support|savvy|company|companies|team|teams|person|people|guy|role|roles|job|jobs|industry|side|stack|talk|talks|world|giant|giants|news|related|heavy|focused|oriented|minded|driven|first|forward|friendly|enabled|based|building|stuff|things|thing|a lot|lot))/giu, "B.Tech"], [/(?<![\p{L}'’])(?:m|em)[ .-]?(?:deck|tech|tek|teck)\b(?![-‐\w])(?! (?:lead|leads|support|savvy|company|companies|team|teams|person|people|guy|role|roles|job|jobs|industry|side|stack|talk|talks|world|giant|giants|news|related|heavy|focused|oriented|minded|driven|first|forward|friendly|enabled|based|building|stuff|things|thing|a lot|lot))/giu, "M.Tech"],
   [/\b(?:see|c|si|sea)[ .-]?(?:g|gee|ji)[ .-]?p[ .-]?a\b/gi, "CGPA"], [/\b(?:see|c|si|sea) ?gpa\b/gi, "CGPA"],
   [/(?<![\p{L}'’])(?:b|bee) (?:s ?c|sc)\b/giu, "B.Sc"], [/(?<![\p{L}'’])(?:m|em) (?:s ?c|sc)\b/giu, "M.Sc"], [/(?<![\p{L}'’])(?:b|bee) c a\b/giu, "BCA"], [/(?<![\p{L}'’])(?:m|em) c a\b/giu, "MCA"]
@@ -177,7 +179,7 @@ export function eduFix(t) {
 }
 const FIXES = [
   [/\bgo ?lang\b/gi, "Go"], [/\breact ?(js|dot js)\b/gi, "React"], [/\bnode ?(js|dot js)\b/gi, "Node.js"], [/\bnext ?(js|dot js)\b/gi, "Next.js"], [/\bview ?js\b|\bvue ?js\b/gi, "Vue"],
-  [/\bkuber ?net(e)?s\b|\bkuber net is\b|\bcuber ?netes\b|\bkubernetis\b/gi, "Kubernetes"], [/\bmy ?sequel\b|\bmy s q l\b/gi, "MySQL"], [/\bpost ?gres(s)?(?: ?(sql|sequel|s q l))?\b|\bpost ?gray ?sql\b/gi, "PostgreSQL"],
+  [/\bkuber ?net(e)?s\b|\bkuber net is\b|\bcuber ?netes\b|\bkubernetis\b/gi, "Kubernetes"], [/\bmy ?sequel\b|\bmy s q l\b/gi, "MySQL"], [/\bpost ?gres(s)?(?: ?(sql|sequel|s q l))?\b|\bpost ?gray ?sql\b|\bpost ?gres ?ql\b/gi, "PostgreSQL"],
   [/\bno ?sequel\b|\bno s q l\b/gi, "NoSQL"], [/\bs q l\b|\bsequel(?= (query|queries|database|server|injection))/gi, "SQL"], [/\bjava ?script\b/gi, "JavaScript"], [/\btype ?script\b/gi, "TypeScript"],
   [/\ba\.? w\.? s\.?\b/gi, "AWS"], [/\bg\.? c\.? p\.?\b/gi, "GCP"], [/\bdot ?net\b/gi, ".NET"], [/\b(c|see) ?plus ?plus\b/gi, "C++"], [/\bc ?sharp\b/gi, "C#"],
   [/\bfast ?a\.? ?p\.? ?i\b/gi, "FastAPI"], [/\bmongo ?d\.? ?b\b/gi, "MongoDB"], [/\bgraph ?q\.? ?l\b/gi, "GraphQL"], [/\b(py|pie) ?torch\b/gi, "PyTorch"], [/\btensor ?flow\b/gi, "TensorFlow"],

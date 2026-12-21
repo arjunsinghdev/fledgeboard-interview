@@ -418,6 +418,13 @@ export default {
     }
   },
   ui: {
+    "accurateSlow": "Este dispositivo tardó demasiado, así que la escucha precisa se desactiva durante el resto de la entrevista. Se usa la escucha del navegador.",
+    "accurateLabel": "Escucha precisa (inglés)",
+    "accurateWhy": "Un pequeño modelo de voz se ejecuta en este dispositivo y vuelve a escribir cada respuesta a partir de su audio. Se descarga una vez (unos 90 MB) y añade alrededor de un segundo por respuesta.",
+    "accurateLoading": "Preparando el modelo de voz… {n}%",
+    "accurateReady": "La escucha precisa está lista. Cada respuesta se vuelve a escribir en este dispositivo.",
+    "accurateFailed": "El modelo de voz no pudo cargarse aquí, así que se usa la escucha del navegador.",
+    "accurateChecking": "Escribiendo lo que dijiste…",
     "jobLite": "Con este empleo solo llegaron el título y las habilidades. Pega la descripción abajo para preguntas sobre la oferta en sí.",
     "interviewers": "Entrevistadores",
     "countNote": "Cuenta las visitas de forma anónima (sin cookies).",

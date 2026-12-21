@@ -680,6 +680,13 @@ export default {
     }
   },
   ui: {
+    "accurateSlow": "Dieses Gerät war zu langsam, daher ist genaues Zuhören für den Rest des Interviews aus. Die Spracherkennung des Browsers wird verwendet.",
+    "accurateLabel": "Genaues Zuhören (Englisch)",
+    "accurateWhy": "Ein kleines Sprachmodell läuft auf diesem Gerät und schreibt jede Antwort aus ihrer Aufnahme neu. Es wird einmal heruntergeladen (etwa 90 MB) und braucht pro Antwort etwa eine Sekunde mehr.",
+    "accurateLoading": "Sprachmodell wird vorbereitet … {n} %",
+    "accurateReady": "Genaues Zuhören ist bereit. Jede Antwort wird auf diesem Gerät neu geschrieben.",
+    "accurateFailed": "Das Sprachmodell konnte hier nicht geladen werden, daher wird die Spracherkennung des Browsers verwendet.",
+    "accurateChecking": "Ihre Antwort wird geschrieben …",
     "jobLite": "Zu dieser Stelle kamen nur Titel und Skills mit. Fügen Sie unten die Beschreibung ein, um Fragen zur Ausschreibung selbst zu bekommen.",
     "interviewers": "Interviewer",
     "countNote": "Zählt Besuche anonym (ohne Cookies).",

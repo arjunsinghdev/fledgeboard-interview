@@ -360,6 +360,13 @@ export default {
     }
   },
   ui: {
+    "accurateSlow": "Cet appareil a mis trop de temps, l’écoute précise est donc désactivée pour le reste de l’entretien. L’écoute du navigateur est utilisée.",
+    "accurateLabel": "Écoute précise (anglais)",
+    "accurateWhy": "Un petit modèle vocal tourne sur cet appareil et réécrit chaque réponse à partir de son audio. Il se télécharge une fois (environ 90 Mo) et ajoute environ une seconde par réponse.",
+    "accurateLoading": "Préparation du modèle vocal… {n} %",
+    "accurateReady": "L’écoute précise est prête. Chaque réponse est réécrite sur cet appareil.",
+    "accurateFailed": "Le modèle vocal n’a pas pu se charger ici, l’écoute du navigateur est donc utilisée.",
+    "accurateChecking": "Transcription de ce que vous avez dit…",
     "jobLite": "Seuls l’intitulé et les compétences ont été transmis pour ce poste. Collez la description ci-dessous pour des questions sur l’offre elle-même.",
     "interviewers": "Recruteurs",
     "countNote": "Compte les visites de façon anonyme (sans cookies).",
