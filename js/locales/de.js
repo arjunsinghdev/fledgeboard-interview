@@ -680,6 +680,7 @@ export default {
     }
   },
   ui: {
+    "jobLite": "Zu dieser Stelle kamen nur Titel und Skills mit. Fügen Sie unten die Beschreibung ein, um Fragen zur Ausschreibung selbst zu bekommen.",
     "interviewers": "Interviewer",
     "countNote": "Zählt Besuche anonym (ohne Cookies).",
     "tryAgain": "Erneut versuchen",

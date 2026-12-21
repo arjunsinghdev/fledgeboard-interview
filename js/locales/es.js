@@ -418,6 +418,7 @@ export default {
     }
   },
   ui: {
+    "jobLite": "Con este empleo solo llegaron el título y las habilidades. Pega la descripción abajo para preguntas sobre la oferta en sí.",
     "interviewers": "Entrevistadores",
     "countNote": "Cuenta las visitas de forma anónima (sin cookies).",
     "tryAgain": "Reintentar",

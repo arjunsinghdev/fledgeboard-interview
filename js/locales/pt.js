@@ -537,6 +537,7 @@ export default {
     }
   },
   ui: {
+    "jobLite": "Com esta vaga vieram só o título e as habilidades. Cole a descrição abaixo para perguntas sobre a vaga em si.",
     "interviewers": "Entrevistadores",
     "countNote": "Conta as visitas de forma anônima (sem cookies).",
     "tryAgain": "Tentar de novo",

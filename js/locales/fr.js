@@ -360,6 +360,7 @@ export default {
     }
   },
   ui: {
+    "jobLite": "Seuls l’intitulé et les compétences ont été transmis pour ce poste. Collez la description ci-dessous pour des questions sur l’offre elle-même.",
     "interviewers": "Recruteurs",
     "countNote": "Compte les visites de façon anonyme (sans cookies).",
     "tryAgain": "Réessayer",

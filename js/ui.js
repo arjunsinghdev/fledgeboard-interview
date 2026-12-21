@@ -282,6 +282,7 @@ export const UI_EN = {
   "aiBy": "by {x}, on your device",
   "countNote": "Counts visits anonymously (no cookies).",
   "interviewers": "Interviewers",
+  "jobLite": "Only the title and skills came with this job. Paste the description below for questions about the posting itself.",
   "tryAgain": "Try again",
   "oneJob": "1 job",
   "nJobs": "{n} jobs",

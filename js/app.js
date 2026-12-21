@@ -2,7 +2,7 @@
 import { readFile, readText, parse } from "./resume.js";
 import { ROLES, ROUNDS, INDIA_ROUNDS, roleOf, roleName, plan, checkResume, jobSkills, ack, thinking, roundFor } from "./planner.js";
 import { report, asText, threads, wordCount } from "./analyze.js";
-import { canListen, canSpeak, loadVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, voicesFor, speak, cancelSpeech, openMic, micLevel, closeMic, Listener, localStatus, installLocal } from "./voice.js";
+import { canListen, canSpeak, loadVoices, onVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, voicesFor, speak, cancelSpeech, openMic, micLevel, closeMic, Listener, localStatus, installLocal } from "./voice.js";
 import { Brain, builtIn, gpu, modelCached } from "./brain.js";
 import { mountPip, pipState } from "./pip.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_NAME, mountFace, faceState, faceWord, faceLevel } from "./personas.js";
@@ -168,11 +168,18 @@ const fromFb = hp.get("from") === "fb" && !!window.opener;
 if (hp.get("from") === "fb") countEvent("from-fledgeboard");
 const preBucket = hp.get("bucket") || "";
 if (hp.get("job")) sessionStorage.setItem("fbi_job", decodeSafe(hp.get("job")));
+// a Fledgeboard job from a board this site can't read: what the card knew (title, company, skills, link)
+if (!hp.get("jt")) sessionStorage.removeItem("fbi_joblite");
+else {
+  const cut = (k, n) => String(hp.get(k) || "").slice(0, n);
+  sessionStorage.removeItem("fbi_job");
+  sessionStorage.setItem("fbi_joblite", JSON.stringify({ title: cut("jt", 160), company: cut("jc", 120), skills: cut("js", 300).split("|").map((s) => s.trim()).filter(Boolean).slice(0, 12), url: /^https:\/\//.test(hp.get("ju") || "") ? cut("ju", 500) : "" }));
+}
 if (fromFb && (hp.get("cv") === "1" || hp.get("bk") === "1" || preBucket)) {
   $("fb-card").hidden = false;
   $("fb-cv").hidden = hp.get("cv") !== "1";
   $("fb-bk").hidden = !(hp.get("bk") === "1" || preBucket);
-  $("fb-job").textContent = hp.get("job") ? "· the job you opened is already added" : "";
+  $("fb-job").textContent = hp.get("job") || hp.get("jt") ? "· the job you opened is already added" : "";
 }
 // asks the Fledgeboard tab for something; only a reply from it, of the right type, counts
 function fbAsk(type, replyType, ms = 6000) {
@@ -404,6 +411,7 @@ async function drawSetup() {
     $("company").addEventListener("change", drawPlan);
     await loadVoices();
     fillVoices();
+    onVoices(() => { if (!talking) fillVoices(); }); // never change the voice mid-interview
     $("voice").addEventListener("change", () => { st.voice = $("voice").value; st.voicePicked = true; });
     $("voice-test").addEventListener("click", () => {
       const f = $("face-setup"), p = persona();
@@ -422,11 +430,12 @@ async function drawSetup() {
     $("job-get").addEventListener("click", readJobLink);
     $("job-text").addEventListener("change", () => {
       const t = $("job-text").value.trim();
-      st.job = t.length > 120 ? { title: "", company: $("company").value.trim(), text: t.slice(0, 20000), key: "text" } : (st.job && st.job.key !== "text" ? st.job : null);
+      st.job = t.length > 120 ? { title: st.job && st.job.lite ? st.job.title : "", company: $("company").value.trim(), text: t.slice(0, 20000), key: "text" } : (st.job && st.job.key !== "text" ? st.job : null);
       jobNote(); drawPlan();
     });
     const key = sessionStorage.getItem("fbi_job");
     if (key) { $("job-link").value = key; $("jobbox").open = true; readJobLink(); }
+    else useLiteJob();
     if (!canListen) $("mic-t").textContent = ui("noSTT");
     tiers(); recOptions();
   }
@@ -563,7 +572,18 @@ function jobNote() {
   const j = st.job;
   if (!j) { $("job-t").textContent = ""; return; }
   const sk = jobSkills(j.text);
-  $("job-t").textContent = (j.title ? (j.company ? ui("jobAt", { x: j.title, y: j.company }) : j.title + ".") + " " : ui("jobAdded") + " ") + (sk.length ? ui("jobAsks", { x: sk.slice(0, 6).join(", ") }) : "");
+  $("job-t").textContent = (j.title ? (j.company ? ui("jobAt", { x: j.title, y: j.company }) : j.title + ".") + " " : ui("jobAdded") + " ") + (sk.length ? ui("jobAsks", { x: sk.slice(0, 6).join(", ") }) : "") + (j.lite ? " " + ui("jobLite") : "");
+}
+// the job as the Fledgeboard card described it; pasting the description replaces it
+function useLiteJob() {
+  let L = null; try { L = JSON.parse(sessionStorage.getItem("fbi_joblite") || "null"); } catch (e) {}
+  if (!L || !L.title) return;
+  const text = L.title + (L.company ? " at " + L.company : "") + "." + (L.skills.length ? "\nRequirements: " + L.skills.join(", ") + "." : "");
+  st.job = { title: L.title, company: L.company, url: L.url, text, key: "lite", lite: true };
+  if (!$("role").value || roleOf($("role").value) === "general") $("role").value = L.title;
+  if (!$("company").value && L.company) $("company").value = L.company;
+  $("jobbox").open = true;
+  jobNote(); drawPlan();
 }
 // the bucket in use: a Fledgeboard bucket, or the one job as a bucket of one
 function activeBucket() {

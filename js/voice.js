@@ -7,10 +7,17 @@ export const canSpeak = "speechSynthesis" in window;
 
 // ---------- the interviewer's voice ----------
 let voices = [];
+// every language the interview speaks (the list once held only English and Hindi)
+const OUR_LANGS = /^(en|hi|es|pt|fr|de)(-|_|$)/i;
+const got = () => { voices = speechSynthesis.getVoices().filter((v) => OUR_LANGS.test(v.lang)); return voices; };
+const later = [];
+// called again whenever the browser's voices change (they can arrive seconds after the page loads)
+export function onVoices(fn) { later.push(fn); }
+let watching = false;
 export function loadVoices() {
   return new Promise((res) => {
     if (!canSpeak) return res([]);
-    const got = () => { voices = speechSynthesis.getVoices().filter((v) => /^(en|hi)(-|_|$)/i.test(v.lang)); return voices; };
+    if (!watching) { watching = true; speechSynthesis.addEventListener("voiceschanged", () => { const n = voices.length; got(); if (voices.length !== n) later.forEach((f) => { try { f(); } catch (e) {} }); }); }
     if (got().length) return res(voices);
     speechSynthesis.addEventListener("voiceschanged", () => res(got()), { once: true });
     setTimeout(() => res(got()), 1500);
@@ -152,6 +159,22 @@ export function closeMic() {
 }
 
 // ---------- fixing words speech recognition often mishears ----------
+// degrees and grades as they are often misheard; only fixed when the phrase is about studies
+const EDU = /\b(degree|college|university|universit|graduat\w*|studied|study|studying|studies|semester|sem|engineering|computer science|branch|batch|passed out|pass out|pursuing|completed|final year|third year|second year|first year|fourth year|cgpa|gpa|percentage|marks|iit|nit|bca|mca|b\.?tech|m\.?tech|diploma|campus)\b/i;
+const EDU_FIXES = [
+  // "be tech lead", "be tech support" stay as they are
+  [/(?<![\p{L}'’])(?:b|be|bee|bi)[ .-]?(?:deck|decks|tech|tek|teck)\b(?![-‐\w])(?! (?:lead|leads|support|savvy|company|companies|team|teams|person|people|guy|role|roles|job|jobs|industry|side|stack|talk|talks|world|giant|giants|news|related|heavy|focused|oriented|minded|driven|first|forward|friendly|enabled|based|building|stuff|things|thing|a lot|lot))/giu, "B.Tech"], [/(?<![\p{L}'’])(?:m|em)[ .-]?(?:deck|tech|tek|teck)\b(?![-‐\w])(?! (?:lead|leads|support|savvy|company|companies|team|teams|person|people|guy|role|roles|job|jobs|industry|side|stack|talk|talks|world|giant|giants|news|related|heavy|focused|oriented|minded|driven|first|forward|friendly|enabled|based|building|stuff|things|thing|a lot|lot))/giu, "M.Tech"],
+  [/\b(?:see|c|si|sea)[ .-]?(?:g|gee|ji)[ .-]?p[ .-]?a\b/gi, "CGPA"], [/\b(?:see|c|si|sea) ?gpa\b/gi, "CGPA"],
+  [/(?<![\p{L}'’])(?:b|bee) (?:s ?c|sc)\b/giu, "B.Sc"], [/(?<![\p{L}'’])(?:m|em) (?:s ?c|sc)\b/giu, "M.Sc"], [/(?<![\p{L}'’])(?:b|bee) c a\b/giu, "BCA"], [/(?<![\p{L}'’])(?:m|em) c a\b/giu, "MCA"]
+];
+// hints for recognition: the degree names long enough not to capture everyday words
+export const EDU_HINTS = ["B.Tech", "M.Tech", "CGPA", "internship", "fresher"];
+export const EDU_TERMS = ["B.Tech", "M.Tech", "BCA", "MCA", "B.Sc", "M.Sc", "MBA", "CGPA", "GPA", "IIT", "NIT", "internship", "fresher"];
+export function eduFix(t) {
+  if (!t || t.trim().split(/\s+/).length < 3 || !EDU.test(t)) return t;
+  for (const [re, to] of EDU_FIXES) t = t.replace(re, to);
+  return t;
+}
 const FIXES = [
   [/\bgo ?lang\b/gi, "Go"], [/\breact ?(js|dot js)\b/gi, "React"], [/\bnode ?(js|dot js)\b/gi, "Node.js"], [/\bnext ?(js|dot js)\b/gi, "Next.js"], [/\bview ?js\b|\bvue ?js\b/gi, "Vue"],
   [/\bkuber ?net(e)?s\b|\bkuber net is\b|\bcuber ?netes\b|\bkubernetis\b/gi, "Kubernetes"], [/\bmy ?sequel\b|\bmy s q l\b/gi, "MySQL"], [/\bpost ?gres(s)?(?: ?(sql|sequel|s q l))?\b|\bpost ?gray ?sql\b/gi, "PostgreSQL"],
@@ -176,6 +199,7 @@ function lev(a, b) {
 export function correct(text, terms = []) {
   let t = text || "";
   if (t.trim().split(/\s+/).length < 3) return t; // "hello" stays "hello"
+  t = eduFix(t);
   for (const [re, to] of FIXES) t = t.replace(re, to);
   const own = terms.filter((x) => x && squash(x).length >= 5).map((x) => [x, squash(x)]);
   if (!own.length) return t;
@@ -261,7 +285,7 @@ export class Listener {
   _open() {
     const r = new SR();
     r.lang = this.lang; r.continuous = true; r.interimResults = true; r.maxAlternatives = 4;
-    if (canBias()) { const ph = biasable(this.terms); if (ph.length) { try { r.phrases = ph.slice(0, 40).map((t) => new SpeechRecognitionPhrase(t, 2)); } catch (e) {} } }
+    if (canBias()) { const ph = [...new Set(biasable(this.terms).concat(EDU_HINTS))].slice(0, 40).map((t) => { try { return new SpeechRecognitionPhrase(t, 2); } catch (e) { return null; } }).filter(Boolean); if (ph.length) { try { r.phrases = ph; } catch (e) {} } }
     if (this.local && "processLocally" in r) { try { r.processLocally = true; } catch (e) {} }
     this.session = ""; this.interim = "";
     r.onresult = (e) => {

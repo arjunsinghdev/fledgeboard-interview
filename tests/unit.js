@@ -1,7 +1,7 @@
 // Unit tests, run in a browser page (tests/unit.html). Results in window.results.
 import { intentOf, judge, next, newThread, norm, unknownNames, allowedNames, silenceNeeded, rephrase, langOf } from "../js/convo.js";
 import { fillers } from "../js/analyze.js";
-import { correct, bestAlt, joinNoDup, rankVoices, wantEdge, speakable, genderOf, voicesFor, biasable, echoOf } from "../js/voice.js";
+import { correct, bestAlt, joinNoDup, rankVoices, wantEdge, speakable, genderOf, voicesFor, biasable, echoOf, eduFix, EDU_TERMS, EDU_HINTS } from "../js/voice.js";
 import { readText, parse } from "../js/resume.js";
 import { extractProjects, nameOK } from "../js/projects.js";
 import { plan } from "../js/planner.js";
@@ -390,5 +390,17 @@ const QL = "Tell me about the Python API you built for QuickBite. How did you te
 ok(echoOf("the python api you built for quickbite", QL) && echoOf("how did you test it", QL), "the interviewer's own line heard back is recognised as an echo");
 for (const real of ["the Python API", "I did test it", "yes I built the python API for QuickBite", "I built the Python API for QuickBite with Flask and tested it"]) ok(!echoOf(real, QL), `an answer that repeats the question's words is kept: ${real}`);
 ok(!echoOf("hello", QL) && !echoOf("I built it with Flask and tested it with pytest", QL), "a real answer isn't taken for an echo");
+
+// ---------- 15. degrees and grades heard wrong ("B Tech" as "B deck") ----------
+section("education terms");
+for (const [heard, want] of [["I did my b deck in computer science", "I did my B.Tech in computer science"], ["I completed be tech from a college in Pune", "I completed B.Tech from a college in Pune"], ["I am doing em tech at NIT", "I am doing M.Tech at NIT"],
+  ["my see gpa is 8.2 in college", "my CGPA is 8.2 in college"], ["I scored 8 c g p a in my degree", "I scored 8 CGPA in my degree"], ["I'm in the final year of bee tech", "I'm in the final year of B.Tech"],
+  ["b deck", "b deck"], ["be tech", "be tech"], ["I want to be tech lead one day", "I want to be tech lead one day"], ["after graduating I could be tech support", "after graduating I could be tech support"],
+  ["we looked at the deck together", "we looked at the deck together"], ["I passed the c p a exam in college", "I passed the c p a exam in college"], ["the b deck slides were for the client", "the b deck slides were for the client"], ["in my degree I'm tech focused", "in my degree I'm tech focused"], ["in college I'm deck building", "in college I'm deck building"], ["in college I'm see a lot of it", "in college I'm see a lot of it"],
+  ["my degree work would be tech related", "my degree work would be tech related"], ["after college I want to be tech-focused", "after college I want to be tech-focused"], ["in college it will be tech heavy", "in college it will be tech heavy"],
+  ["in college my plan b take a job", "in college my plan b take a job"], ["I did b sc in physics at college", "I did B.Sc in physics at college"]])
+  ok(correct(heard, []) === want, `education fix: "${heard}" → "${want}"`, correct(heard, []));
+ok(EDU_HINTS.every((t) => t.length >= 4) && !EDU_HINTS.some((t) => /^(BE|ME|GPA|IIT|NIT|BCA|MCA)$/.test(t)), "recognition hints skip short acronyms that would capture everyday words", EDU_HINTS);
+ok(EDU_TERMS.includes("B.Tech") && EDU_TERMS.includes("CGPA"), "the education terms list has the degrees");
 
 window.results = out;
