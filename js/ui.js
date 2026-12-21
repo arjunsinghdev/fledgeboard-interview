@@ -281,6 +281,7 @@ export const UI_EN = {
   "nOfMJobs": "{n} of {m} jobs",
   "aiBy": "by {x}, on your device",
   "countNote": "Counts visits anonymously (no cookies).",
+  "interviewers": "Interviewers",
   "tryAgain": "Try again",
   "oneJob": "1 job",
   "nJobs": "{n} jobs",

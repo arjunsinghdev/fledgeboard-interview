@@ -2,10 +2,10 @@
 import { readFile, readText, parse } from "./resume.js";
 import { ROLES, ROUNDS, INDIA_ROUNDS, roleOf, roleName, plan, checkResume, jobSkills, ack, thinking, roundFor } from "./planner.js";
 import { report, asText, threads, wordCount } from "./analyze.js";
-import { canListen, canSpeak, loadVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, speak, cancelSpeech, openMic, micLevel, closeMic, Listener, localStatus, installLocal } from "./voice.js";
+import { canListen, canSpeak, loadVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, voicesFor, speak, cancelSpeech, openMic, micLevel, closeMic, Listener, localStatus, installLocal } from "./voice.js";
 import { Brain, builtIn, gpu, modelCached } from "./brain.js";
 import { mountPip, pipState } from "./pip.js";
-import { PERSONAS, SETS, counterpart, pText, mountFace, faceState, faceWord, faceLevel } from "./personas.js";
+import { PERSONAS, SETS, counterpart, pText, ANON_NAME, mountFace, faceState, faceWord, faceLevel } from "./personas.js";
 import { LANGS, say, r, badDay, hasQuestion, w, speechLang, setLexLang, lx } from "./lang.js";
 import { ui, applyUI, guessLocale } from "./ui.js";
 import { intentOf, langOf, newThread, next, line, answerAsk, rephrase, hint, norm, forPersona, unknownNames, allowedNames, silenceNeeded } from "./convo.js";
@@ -36,11 +36,15 @@ if (!PERSONAS[st.persona] || PERSONAS[st.persona].set !== st.region) st.persona 
 applyUI(st.lang);
 setLexLang(st.lang);
 startCounting();
+drawSets();
 const accent = (lang) => (lang === "en" && st.region === "india" ? "en-IN" : st.locale);
 const recLang = (lang = st.lang) => speechLang(lang, "rec", accent(lang));
 const ttsLang = (lang = st.lang) => speechLang(lang, "tts", accent(lang));
 if (st.pace !== "own") st.pace = "auto";
-const persona = () => PERSONAS[st.persona];
+// the interviewer as heard: if the chosen voice is plainly the other gender (a language with no voice
+// of theirs), lines follow the voice's gender and the intro gives no name
+const voiceGender = () => { const v = st.voice && allVoices().find((x) => x.name === st.voice); return v ? genderOf(v) : ""; };
+const persona = () => { const p = PERSONAS[st.persona], g = voiceGender(); return g && g !== p.gender ? { ...p, name: ANON_NAME[p.kind] || ANON_NAME.hr, gender: g, anon: true } : p; };
 const badNames = []; // anything said that names a project from nowhere (should stay empty)
 
 // ---------- theme, toast ----------
@@ -359,6 +363,7 @@ function setLang(v, manual) {
   if (want !== st.region) setRegion(want, false);
   applyUI(v);
   $("ui-lang").value = v;
+  drawSets();
   $("lang").querySelectorAll("button").forEach((b) => { const on = b.dataset.v === v; b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; });
   st.voicePicked = false;
   if (setupReady) { fillRoles(); fillRounds(); drawSets(); drawPersonas(); paintPersona(); fillVoices(); drawPlan(); recOptions(); setPace(st.pace); tiers(); }
@@ -369,12 +374,17 @@ function setRegion(r, manual) {
   st.persona = counterpart(st.persona, r); store.setPref("persona", st.persona);
   st.voicePicked = false;
   if (manual && setupReady) { fillRounds(); drawSets(); drawPersonas(); paintPersona(); fillVoices(); drawPlan(); recOptions(); }
+  else drawSets();
 }
+// the interviewer set, in setup and on the start screen
 function drawSets() {
-  const old = $("sets"), g = old.cloneNode(false); old.replaceWith(g);
-  for (const k of ["intl", "india"]) { const b = el("button", null, ui(k === "india" ? "setIndia" : "setIntl")); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = k; g.appendChild(b); }
-  // the picker is drawn again on a change: keep keyboard focus on it
-  seg("sets", st.region, (v) => { const had = g.contains(document.activeElement); setRegion(v, true); if (had) setTimeout(() => { const on = $("sets").querySelector('[aria-checked="true"]'); if (on) on.focus(); }); });
+  for (const id of ["sets", "home-sets"]) {
+    const old = $(id); if (!old) continue;
+    const g = old.cloneNode(false); old.replaceWith(g);
+    for (const k of ["india", "intl"]) { const b = el("button", null, ui(k === "india" ? "setIndia" : "setIntl")); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = k; g.appendChild(b); }
+    // the picker is drawn again on a change: keep keyboard focus on it
+    seg(id, st.region, (v) => { const had = g.contains(document.activeElement); setRegion(v, true); if (had) setTimeout(() => { const on = $(id).querySelector('[aria-checked="true"]'); if (on) on.focus(); }); });
+  }
 }
 async function drawSetup() {
   $("setup-back").onclick = () => (location.hash = st.resume ? "#/check" : "#/");
@@ -423,8 +433,8 @@ async function drawSetup() {
   drawPlan();
 }
 function fillVoices() {
-  const sel = $("voice"), p = persona(), tts = ttsLang();
-  const vs = rankVoices(allVoices(), { lang: tts, gender: p.gender });
+  const sel = $("voice"), p = PERSONAS[st.persona], tts = ttsLang();
+  const vs = voicesFor(rankVoices(allVoices(), { lang: tts, gender: p.gender }), p.gender);
   sel.textContent = "";
   vs.forEach((v) => {
     const where = v.localService === false ? " · " + ui("online") + " (" + (/google/i.test(v.name) ? "Google" : /microsoft/i.test(v.name) ? "Microsoft" : "…") + ")" : "";
@@ -507,7 +517,7 @@ function biasTerms() {
   if (st.bucket) st.bucket.prof.skills.slice(0, 15).forEach((s) => t.add(s.key));
   const co = $("company").value.trim() || (st.job && st.job.company) || "";
   if (co) t.add(co);
-  ["React", "Node.js", "Python", "Java", "JavaScript", "TypeScript", "Kubernetes", "Docker", "PostgreSQL", "MySQL", "MongoDB", "Redis", "AWS", "Kafka", "FastAPI", "Django", "Next.js", "GraphQL", "API", "SQL", "Go"].forEach((x) => t.add(x));
+  // only the person's own words: a generic tech list pulled short replies toward "Python" or "API"
   return [...t].filter((x) => x && x.length <= 40);
 }
 // "Hold to start": a press of about 0.7 s, or Enter/Space for keyboards
@@ -623,6 +633,8 @@ async function tiers() {
 let talking = false, S = null, P = null, qi = 0, cur = null, thread = null, asked = new Set(), listener = null, stopLevel = null, typed = false;
 let clock = 0, startedAt = 0, phase = "idle", selfStream = null, turnId = 0, starting = false, answeredTurn = -1, timeUpShown = false;
 let listenAt = 0, thinkUntil = 0, checkedIn = false, stopAsked = false, responded = 0, watchdogT = 0, threadAt = 0;
+const AFTER_TTS = 350;
+let lastSaid = "", speakAt = 0;
 let pendingCarry = null, endT = 0, voiceAt = 0, noiseFloor = 0.05, revived = [], bargeL = null, lastIntent = "";
 const kept = {}, writing = new Set();
 const face = () => $("face-talk");
@@ -735,14 +747,16 @@ async function speakThen(text, { show, kind = "follow", ackText = "", count } = 
   $("t-q").textContent = show || text;
   $("t-said").textContent = ""; $("t-said").appendChild(el("span", "said__ph", ui("answerHere")));
   $("t-type").value = "";
-  $("t-done").disabled = true; $("t-done").classList.remove("is-prominent");
+  $("t-done").disabled = false; $("t-done").classList.remove("is-prominent"); // pressing it while it talks interrupts
   setState("talking", ui("speaking"));
   S.turns.push({ who: "them", text: show || text, ack: ackText, kind });
   st.brain.remember(persona().name, full);
-  watchBarge(full, my);
+  lastSaid = full; speakAt = performance.now();
   if (canSpeak) await speak(full, { voiceName: st.voice, lang: S.lang, locale: ttsLang(S.lang), onWord: () => faceWord(face()) });
   if (my !== turnId || !talking) return;
-  stopBarge();
+  // the speakers' last syllable shouldn't be heard as an answer
+  if (canSpeak && !typed) await new Promise((r) => setTimeout(r, AFTER_TTS));
+  if (my !== turnId || !talking) return;
   phase = "listening";
   $("t-done").disabled = false;
   if (typed) { setState("idle", listenLabel()); $("t-type").focus(); }
@@ -752,6 +766,7 @@ async function speakThen(text, { show, kind = "follow", ackText = "", count } = 
 // words that aren't in its own line mean the person has started speaking
 function watchBarge(spoken, my) {
   stopBarge();
+  return; // listening while it speaks heard its own voice from the speakers as an answer
   if (typed || !canListen || !st.micOK) return;
   const own = new Set(norm(spoken).split(" "));
   bargeL = new Listener({
@@ -794,7 +809,7 @@ function listen(carry, afterAside = false) {
   // after an aside (like the check-in) the silence clock restarts, but the check-in isn't said again
   listenAt = performance.now(); if (!afterAside) checkedIn = false;
   listener = new Listener({
-    lang: recLang(S.lang), terms: biasTerms(), local: st.localRec,
+    lang: recLang(S.lang), terms: biasTerms(), local: st.localRec, echo: lastSaid,
     onText: (text) => { if (phase !== "listening" && phase !== "thinking") return; const box = $("t-said"); box.textContent = text; box.scrollTop = box.scrollHeight; },
     onError: (err) => { toast(micHelp(err), 6000); setMode(true); }
   });
@@ -1061,7 +1076,7 @@ function pauseNow() {
 function done() {
   if (!talking) return;
   if (phase === "paused") { $("t-done").textContent = ui("done"); return speakThen(cur.q, { kind: "repeat" }); }
-  if (phase === "speaking") return interrupt();
+  if (phase === "speaking") { if (performance.now() - speakAt > 800) interrupt(); return; }
   finishAnswer();
 }
 $("t-done").addEventListener("click", done);
@@ -1261,5 +1276,5 @@ function previewPlan() {
   const bucket = st.bucket ? { questions: bucketQs(st.bucket.prof, match(st.bucket.prof, st.resume), st.resume, st.lang) } : null;
   return plan({ resume: st.resume, role, job: st.bucket ? bucketJob(st.bucket) : st.job, company, minutes: st.minutes, style: st.style, lang: st.lang, persona: persona(), round: st.round, region: st.region, eu: isEU(), bucket });
 }
-window.__fbi = { intentOf, silenceNeeded, badNames, st, plan: () => P || previewPlan(), state: () => ({ phase, qi, talking, pace: st.pace, typed, threads: S && S.threads, lang: S && S.lang, turns: S && S.turns, session: S }) };
+window.__fbi = { intentOf, silenceNeeded, badNames, st, plan: () => P || previewPlan(), state: () => ({ lastSaid, phase, qi, talking, pace: st.pace, typed, threads: S && S.threads, lang: S && S.lang, turns: S && S.turns, session: S }) };
 route();

@@ -17,10 +17,19 @@ export function loadVoices() {
   });
 }
 export const allVoices = () => voices;
-const FEMALE = /neerja|swara|elvira|dalia|ximena|abril|laia|estrella|elena|irene|helena|laura|sabina|francisca|thalita|leila|brenda|giovanna|yara|maria|denise|eloise|vivienne|coralie|jacqueline|hortense|julie|katja|amala|seraphina|hedda|louisa|tanja|petra|heera|kalpana|aditi|raveena|veena|priya|lekha|kajal|aarohi|ananya|vani|shruti|zira|aria|jenny|sonia|libby|samantha|karen|moira|serena|tessa|fiona|victoria|susan|hazel|catherine|natasha|clara|emma|michelle|ava|allison|female|google हिन्दी/i;
-const MALE = /prabhat|madhur|alvaro|álvaro|jorge|arnau|dario|pablo|raul|antonio|fabio|julio|valerio|donato|henri|remy|rémy|jerome|claude|paul|conrad|killian|florian|stefan|bernd|christoph|ravi|hemant|rishi|kunal|rahul|aarav|david|mark|guy|ryan|daniel|george|james|thomas|alex|fred|aaron|arthur|oliver|\bmale\b/i;
+const FEMALE_N = "neerja|swara|kavya|aashi|ananya|aarohi|heera|kalpana|aditi|raveena|veena|priya|lekha|kajal|vani|shruti|elvira|dalia|ximena|abril|laia|estrella|elena|irene|helena|laura|sabina|francisca|thalita|leila|brenda|giovanna|yara|maria|denise|eloise|vivienne|coralie|jacqueline|hortense|julie|katja|amala|seraphina|hedda|louisa|tanja|petra|zira|aria|jenny|sonia|libby|maisie|samantha|karen|moira|serena|tessa|fiona|victoria|susan|hazel|catherine|natasha|clara|emma|michelle|ava|allison|ana|female|woman";
+const MALE_N = "prabhat|madhur|aarav|kunal|arjun|rehaan|ravi|hemant|rishi|rahul|alvaro|álvaro|jorge|arnau|dario|pablo|raul|antonio|fabio|julio|valerio|donato|henri|remy|rémy|jerome|claude|paul|conrad|killian|florian|stefan|bernd|christoph|ralf|david|mark|guy|ryan|daniel|george|james|thomas|alex|fred|aaron|arthur|oliver|andrew|brian|christopher|eric|roger|steffan|davis|tony|jason|male|man";
+const W = (n) => new RegExp("(?<![\\p{L}])(?:" + n + ")(?![\\p{L}])", "iu");
+const FEMALE = W(FEMALE_N), MALE = W(MALE_N);
+// the voice's own name, without "Online (Natural) - English (India)", so "Bulgarian" or "Javanese" never decide it
+const voiceName = (v) => String(v.name || "").replace(/\s+-\s+.*$/, "").replace(/\s*\(.*$/, "").replace(/(multilingual|expressive|neural)/gi, " ").replace(/\b(online|natural|microsoft|google|desktop)\b/gi, " ");
 // Chrome's own Google voices are women's unless the name says Male
-export const genderOf = (v) => (FEMALE.test(v.name) ? "f" : MALE.test(v.name) ? "m" : /^Google\b/.test(v.name) ? "f" : "");
+export const genderOf = (v) => { const n = voiceName(v); return FEMALE.test(n) ? "f" : MALE.test(n) ? "m" : /^Google\b/.test(v.name || "") ? "f" : ""; };
+// the voices to offer for an interviewer: theirs and unknown ones; all, if the language has none of theirs
+export function voicesFor(list, gender) {
+  const mine = list.filter((v) => { const g = genderOf(v); return !g || g === gender; });
+  return mine.some((v) => genderOf(v) === gender) ? mine : list;
+}
 export const isNatural = (v) => /natural|neural/i.test(v.name);
 const norm = (l) => (l || "").toLowerCase().replace("_", "-");
 // best first for a language (en-IN or hi-IN) and gender: natural Indian
@@ -113,7 +122,7 @@ export function cancelSpeech() { if (stopSpeak) stopSpeak(); else if (canSpeak) 
 let stream = null, ctx = null, analyser = null, raf = 0;
 export async function openMic() {
   if (stream) return stream;
-  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   return stream;
 }
 export function micLevel(onLevel) {
@@ -166,6 +175,7 @@ function lev(a, b) {
 // (project names, company, skills) when one to three heard words come close
 export function correct(text, terms = []) {
   let t = text || "";
+  if (t.trim().split(/\s+/).length < 3) return t; // "hello" stays "hello"
   for (const [re, to] of FIXES) t = t.replace(re, to);
   const own = terms.filter((x) => x && squash(x).length >= 5).map((x) => [x, squash(x)]);
   if (!own.length) return t;
@@ -191,9 +201,11 @@ export function correct(text, terms = []) {
 // among the recogniser's guesses, prefer one that has a term we expect
 export function bestAlt(alts, terms = []) {
   if (!alts.length) return "";
+  // a short utterance ("hello", "yes") is never swapped for an alternative that names a skill
+  if ((alts[0].transcript || "").trim().split(/\s+/).length < 3) return alts[0].transcript;
   const has = (s) => terms.filter((t) => t && new RegExp("(^|\\W)" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|\\W)", "i").test(s)).length;
   let best = 0;
-  for (let i = 1; i < alts.length; i++) if (has(alts[i].transcript) > has(alts[best].transcript) && (alts[i].confidence || 0.5) >= (alts[0].confidence || 0.5) * 0.6) best = i;
+  for (let i = 1; i < alts.length; i++) if (has(alts[i].transcript) > has(alts[best].transcript) && (alts[i].confidence || 0.5) >= (alts[0].confidence || 0.5) * 0.85) best = i;
   return alts[best].transcript;
 }
 // joins text from a new recognition session to what came before, dropping
@@ -215,13 +227,27 @@ export async function localStatus(lang) {
   return "unsupported";
 }
 export async function installLocal(lang) { try { return SR && SR.install ? await SR.install({ langs: [lang], processLocally: true }) : false; } catch (e) { return false; } }
+// terms worth biasing recognition toward: names, not short words or acronyms ("API", "Go", "SQL")
+// that would pull everyday words toward them
+export const biasable = (terms) => (terms || []).filter((t) => t && t.length >= 4 && !/^[A-Z0-9.+#]{2,5}$/.test(t));
+// a phrase heard that is mostly the interviewer's own line (its voice through the speakers)
+export function echoOf(heard, spoken) {
+  const n = (s) => (s || "").toLowerCase().replace(/[^\p{L}\p{M}\d\s]/gu, " ").split(/\s+/).filter(Boolean);
+  const h = n(heard), s = n(spoken);
+  if (h.length < 4 || !s.length) return false;
+  // the longest stretch of the heard words that the interviewer said in the same order
+  let best = 0;
+  for (let i = 0; i < h.length; i++) for (let j = 0; j < s.length; j++) { let k = 0; while (i + k < h.length && j + k < s.length && h[i + k] === s[j + k]) k++; if (k > best) best = k; }
+  return best >= 4 && best / h.length >= 0.8;
+}
 export const canBias = () => !!(SR && "phrases" in SR.prototype && window.SpeechRecognitionPhrase);
 
 // one answer's text: restarts when the browser stops on its own (about every
 // minute in Chrome, or after a silence or a network blip) and keeps every word
 export class Listener {
-  constructor({ lang = "en-IN", onText, onError, onState, terms = [], local = false }) {
-    this.lang = lang; this.onText = onText; this.onError = onError; this.onState = onState || (() => {});
+  constructor({ lang = "en-IN", onText, onError, onState, terms = [], local = false, echo = "" }) {
+    this.lang = lang; this.onText = onText; this.onError = onError; this.onState = onState || (() => {}); this.echo = echo;
+    this.echoUntil = performance.now() + 4000; // the speakers' tail can only be heard just after the voice stops
     this.terms = terms; this.local = local;
     this.committed = ""; this.session = ""; this.interim = ""; this.on = false; this.rec = null;
     this.first = 0; this.last = 0; this.prior = 0; this.fails = 0; this.restarts = 0; this.heard = 0;
@@ -235,21 +261,23 @@ export class Listener {
   _open() {
     const r = new SR();
     r.lang = this.lang; r.continuous = true; r.interimResults = true; r.maxAlternatives = 4;
-    if (canBias() && this.terms.length) { try { r.phrases = this.terms.slice(0, 60).map((t) => new SpeechRecognitionPhrase(t, 5)); } catch (e) {} }
+    if (canBias()) { const ph = biasable(this.terms); if (ph.length) { try { r.phrases = ph.slice(0, 40).map((t) => new SpeechRecognitionPhrase(t, 2)); } catch (e) {} } }
     if (this.local && "processLocally" in r) { try { r.processLocally = true; } catch (e) {} }
     this.session = ""; this.interim = "";
     r.onresult = (e) => {
       // the results list is complete for this session: rebuild instead of appending
-      let fin = "", interim = "";
+      let fin = "", interim = "", dropped = 0;
       for (let i = 0; i < e.results.length; i++) {
         const res = e.results[i], alts = [];
         for (let k = 0; k < res.length; k++) alts.push(res[k]);
+        if (this.echo && performance.now() < this.echoUntil && echoOf(alts[0].transcript, this.echo)) { dropped++; continue; }
         if (res.isFinal) fin += " " + correct(bestAlt(alts, this.terms), this.terms);
         else interim += " " + alts[0].transcript;
       }
       this.session = fin.replace(/\s+/g, " ").trim();
       this.interim = interim.replace(/\s+/g, " ").trim();
       const now = performance.now();
+      if (dropped && !this.session && !this.interim) return; // only its own voice so far: no speech timing
       if (!this.first) this.first = now;
       this.last = now; this.heard = now; this.fails = 0;
       this.onText(this.text(), !!this.interim);

@@ -418,6 +418,7 @@ export default {
     }
   },
   ui: {
+    "interviewers": "Entrevistadores",
     "countNote": "Cuenta las visitas de forma anónima (sin cookies).",
     "tryAgain": "Reintentar",
     "oneJob": "1 oferta",

@@ -443,3 +443,5 @@ details.card summary { cursor: pointer; margin: 0; }
 h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }
 .hero__copy { min-width: 0; }
 @media (max-width: 420px) { .hero h1 { font-size: clamp(1.8rem, 9vw, 2.2rem); } }
+.homesets { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; font-size: .9rem; }
+.homesets .seg button { min-height: 32px; }

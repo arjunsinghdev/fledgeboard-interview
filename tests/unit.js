@@ -1,12 +1,12 @@
 // Unit tests, run in a browser page (tests/unit.html). Results in window.results.
 import { intentOf, judge, next, newThread, norm, unknownNames, allowedNames, silenceNeeded, rephrase, langOf } from "../js/convo.js";
 import { fillers } from "../js/analyze.js";
-import { correct, bestAlt, joinNoDup, rankVoices, wantEdge, speakable } from "../js/voice.js";
+import { correct, bestAlt, joinNoDup, rankVoices, wantEdge, speakable, genderOf, voicesFor, biasable, echoOf } from "../js/voice.js";
 import { readText, parse } from "../js/resume.js";
 import { extractProjects, nameOK } from "../js/projects.js";
 import { plan } from "../js/planner.js";
 import { Brain } from "../js/brain.js";
-import { PERSONAS, SETS, counterpart, pText } from "../js/personas.js";
+import { PERSONAS, SETS, counterpart, pText, ANON_INTRO } from "../js/personas.js";
 import { guessLocale, UI_EN } from "../js/ui.js";
 import { LANGS, LOCALES, speechLang, inLang, TABLES, nodes, setLexLang } from "../js/lang.js";
 import { roundFor } from "../js/planner.js";
@@ -359,5 +359,36 @@ ok(intentOf("Team mein growth ki opportunities kaisi hain?") === "question_to_in
 setLexLang("pt");
 ok(fillers("hã eu fiz o checkout, tipo, sozinho", "pt").n >= 1, "Portuguese fillers counted", fillers("hã eu fiz o checkout, tipo, sozinho", "pt").counts);
 setLexLang("");
+
+// ---------- 13. a voice of the interviewer's gender ----------
+section("voice gender");
+const GV = [["Microsoft Neerja Online (Natural) - English (India)", "f"], ["Microsoft Prabhat Online (Natural) - English (India)", "m"], ["Microsoft Aarav Online (Natural) - English (India)", "m"], ["Microsoft Kavya Online (Natural) - English (India)", "f"], ["Microsoft Arjun Online (Natural) - English (India)", "m"], ["Microsoft Ananya Online (Natural) - English (India)", "f"], ["Microsoft Aashi Online (Natural) - English (India)", "f"], ["Microsoft Rehaan Online (Natural) - English (India)", "m"], ["Microsoft Kunal Online (Natural) - English (India)", "m"],
+  ["Microsoft Swara Online (Natural) - Hindi (India)", "f"], ["Microsoft Madhur Online (Natural) - Hindi (India)", "m"], ["Microsoft AndrewMultilingual Online (Natural) - English (United States)", "m"], ["Microsoft AvaMultilingual Online (Natural) - English (United States)", "f"], ["Microsoft VivienneMultilingual Online (Natural) - French (France)", "f"], ["Microsoft FlorianMultilingual Online (Natural) - German (Germany)", "m"], ["Microsoft Ana Online (Natural) - English (United States)", "f"], ["Microsoft Manohar - Hindi (India)", ""], ["Microsoft Brian Online (Natural) - English (United States)", "m"], ["Microsoft Ava Online (Natural) - English (United States)", "f"], ["Microsoft Emma Multilingual Online (Natural) - English (United States)", "f"], ["Microsoft Christopher Online (Natural) - English (United States)", "m"], ["Microsoft Eric Online (Natural) - English (United States)", "m"], ["Microsoft Roger Online (Natural) - English (United States)", "m"], ["Microsoft Steffan Online (Natural) - English (United States)", "m"], ["Microsoft Guy Online (Natural) - English (United States)", "m"], ["Microsoft Jenny Online (Natural) - English (United States)", "f"], ["Microsoft Aria Online (Natural) - English (United States)", "f"], ["Microsoft Michelle Online (Natural) - English (United States)", "f"],
+  ["Google हिन्दी", "f"], ["Google UK English Male", "m"], ["Google UK English Female", "f"], ["Google US English", "f"], ["Microsoft Elvira Online (Natural) - Spanish (Spain)", "f"], ["Microsoft Alvaro Online (Natural) - Spanish (Spain)", "m"], ["Microsoft Francisca Online (Natural) - Portuguese (Brazil)", "f"], ["Microsoft Antonio Online (Natural) - Portuguese (Brazil)", "m"], ["Microsoft Denise Online (Natural) - French (France)", "f"], ["Microsoft Henri Online (Natural) - French (France)", "m"], ["Microsoft Katja Online (Natural) - German (Germany)", "f"], ["Microsoft Conrad Online (Natural) - German (Germany)", "m"],
+  ["Microsoft Kalina Online (Natural) - Bulgarian (Bulgaria)", ""], ["Microsoft Dimas Online (Natural) - Javanese (Indonesia)", ""], ["Microsoft Heera - English (India)", "f"], ["Microsoft Ravi - English (India)", "m"], ["Test Voice", ""]];
+for (const [n, g] of GV) ok(genderOf({ name: n }) === g, `voice gender: ${n} → ${g || "unknown"}`, genderOf({ name: n }));
+const IN = [V("Microsoft Neerja Online (Natural) - English (India)", "en-IN"), V("Microsoft Prabhat Online (Natural) - English (India)", "en-IN"), V("Some Voice", "en-IN", true)];
+ok(voicesFor(IN, "f").map((v) => v.name).join("|") === "Microsoft Neerja Online (Natural) - English (India)|Some Voice", "Meera: no man's voice offered", voicesFor(IN, "f").map((v) => v.name));
+ok(voicesFor(IN, "m").map((v) => v.name).join("|") === "Microsoft Prabhat Online (Natural) - English (India)|Some Voice", "Rohan: no woman's voice offered", voicesFor(IN, "m").map((v) => v.name));
+const ONLYM = [V("Microsoft Madhur Online (Natural) - Hindi (India)", "hi-IN"), V("Some Voice", "hi-IN", true)];
+ok(voicesFor(ONLYM, "f").length === 2, "no woman's voice in the language: every voice offered");
+for (const lang of ["en", "hinglish", "hi", "es", "pt", "fr", "de"]) {
+  const t = pText({ ...PERSONAS.meera, gender: "m", anon: true }, "intro", lang), t2 = pText({ ...PERSONAS.lucas, gender: "f", anon: true }, "intro", lang);
+  ok(t && !/Meera|मीरा/.test(t) && t2 && !/Lucas|लुकास/.test(t2), `${lang}: nameless intro when the voice can't be the interviewer`, [t, t2]);
+}
+ok(!/(ti|ta) hoon|ती हूँ|ता हूँ/.test(Object.values(ANON_INTRO).flatMap((x) => [x.hinglish, x.hi]).join(" ")), "nameless intros have no gendered verbs");
+
+// ---------- 14. hearing: "hello" heard as "python api" ----------
+section("hearing");
+const HINTS = ["Python", "API", "SQL", "Go", "QuickBite", "PostgreSQL"];
+ok(bestAlt([{ transcript: "hello", confidence: 0.9 }, { transcript: "python api", confidence: 0.6 }], HINTS) === "hello", "a greeting isn't swapped for an alternative full of resume skills", bestAlt([{ transcript: "hello", confidence: 0.9 }, { transcript: "python api", confidence: 0.6 }], HINTS));
+ok(bestAlt([{ transcript: "hello my name is Priya", confidence: 0.9 }, { transcript: "hello my name is python api", confidence: 0.5 }], HINTS) === "hello my name is Priya", "a much less likely alternative isn't picked for its skills");
+ok(bestAlt([{ transcript: "I used post gress for the orders", confidence: 0.8 }, { transcript: "I used PostgreSQL for the orders", confidence: 0.75 }], HINTS) === "I used PostgreSQL for the orders", "a nearly as likely alternative that names a real skill still wins");
+ok(correct("hello", HINTS) === "hello" && correct("go", HINTS) === "go", "one or two words are never corrected toward a skill");
+ok(JSON.stringify(biasable(HINTS)) === JSON.stringify(["Python", "QuickBite", "PostgreSQL"]), "recognition isn't biased toward short words or acronyms", biasable(HINTS));
+const QL = "Tell me about the Python API you built for QuickBite. How did you test it?";
+ok(echoOf("the python api you built for quickbite", QL) && echoOf("how did you test it", QL), "the interviewer's own line heard back is recognised as an echo");
+for (const real of ["the Python API", "I did test it", "yes I built the python API for QuickBite", "I built the Python API for QuickBite with Flask and tested it"]) ok(!echoOf(real, QL), `an answer that repeats the question's words is kept: ${real}`);
+ok(!echoOf("hello", QL) && !echoOf("I built it with Flask and tested it with pytest", QL), "a real answer isn't taken for an echo");
 
 window.results = out;

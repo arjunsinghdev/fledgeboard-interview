@@ -10,7 +10,7 @@
   <meta property="og:title" content="Fledgeboard Interview: practise interviews out loud, free">
   <meta property="og:description" content="Cross-questions on your projects and the job, in your language. No account. Runs in your browser.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/app.css?v=4">
+  <link rel="stylesheet" href="css/app.css?v=5">
   <script>try { var t = localStorage.getItem("fbi_theme"); if (t) document.documentElement.dataset.theme = JSON.parse(t); } catch (e) {}</script>
 </head>
 <body>
@@ -35,6 +35,7 @@
         <div class="hero__copy">
           <p class="eyebrow"><span class="dot"></span> <span data-i="eyebrow">Free · no account · in your language</span></p>
           <h1><span data-i="heroA">Practise your next interview</span> <em data-i="heroB">out loud.</em></h1>
+          <div class="homesets"><span class="muted" data-i="interviewers">Interviewers</span> <div class="seg sets" id="home-sets" role="radiogroup" aria-label="Interviewers" data-i-al="alSets"></div></div>
           <p class="lede" data-i="lede">A practice interviewer asks about your projects and the job, cross-questions what you say like a real one, and then shows you exactly what to fix.</p>
         </div>
         <div class="hero__pip"><div class="pip pip--hero" id="pip-hero" data-state="idle"></div><div class="bubble" id="hero-bubble" data-i="bubble">Hi, I'm Pip. Drop your resume and pick an interviewer.</div></div>
@@ -273,6 +274,6 @@
     <p class="fine" data-i="countNote">Counts visits anonymously (no cookies).</p>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script type="module" src="js/app.js?v=4"></script>
+  <script type="module" src="js/app.js?v=5"></script>
 </body>
 </html>

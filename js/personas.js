@@ -89,7 +89,15 @@ export function counterpart(id, set) {
   const same = SETS[set].map((x) => PERSONAS[x]);
   return (same.find((x) => x.kind === p.kind && x.gender === p.gender) || same.find((x) => x.kind === p.kind) || same[0]).id;
 }
-export const pText = (p, key, lang) => tx(p[key], lang);
+// said instead of the intro when the voice can't be this interviewer's (a man's voice for Meera):
+// no name, and no verb that changes with the speaker
+export const ANON_INTRO = {
+  hr: { en: "Hi, I'm from the talent team. Thanks for making time today.", hinglish: "Hi, main talent team se hoon. Time nikaalne ke liye thanks.", hi: "नमस्ते, मैं टैलेंट टीम से हूँ। समय निकालने के लिए धन्यवाद।", es: "Hola, soy del equipo de talento. Gracias por tu tiempo hoy.", pt: "Oi, sou do time de talentos. Valeu por separar um tempo hoje.", fr: "Bonjour, je fais partie de l’équipe recrutement. Merci de prendre ce temps aujourd’hui.", de: "Hallo, ich bin aus dem Recruiting-Team. Danke, dass Sie sich heute Zeit nehmen." },
+  eng: { en: "Hi, I'm from the engineering team. Thanks for making time today.", hinglish: "Hi, main engineering team se hoon. Time nikaalne ke liye thanks.", hi: "नमस्ते, मैं इंजीनियरिंग टीम से हूँ। समय निकालने के लिए धन्यवाद।", es: "Hola, soy del equipo de ingeniería. Gracias por tu tiempo hoy.", pt: "Oi, sou do time de engenharia. Valeu por separar um tempo hoje.", fr: "Bonjour, je fais partie de l’équipe technique. Merci de prendre ce temps aujourd’hui.", de: "Hallo, ich bin aus dem Engineering-Team. Danke, dass Sie sich heute Zeit nehmen." },
+  prod: { en: "Hi, I'm from the product team. Thanks for making time today.", hinglish: "Hi, main product team se hoon. Time nikaalne ke liye thanks.", hi: "नमस्ते, मैं प्रोडक्ट टीम से हूँ। समय निकालने के लिए धन्यवाद।", es: "Hola, soy del equipo de producto. Gracias por tu tiempo hoy.", pt: "Oi, sou do time de produto. Valeu por separar um tempo hoje.", fr: "Bonjour, je fais partie de l’équipe produit. Merci de prendre ce temps aujourd’hui.", de: "Hallo, ich bin aus dem Produktteam. Danke, dass Sie sich heute Zeit nehmen." }
+};
+export const ANON_NAME = { hr: "Talent team", eng: "Engineering team", prod: "Product team" };
+export const pText = (p, key, lang) => (key === "intro" && p.anon ? tx(ANON_INTRO[p.kind] || ANON_INTRO.hr, lang) : tx(p[key], lang));
 
 // a flat illustrated face; eyes blink, mouth opens while speaking
 const LOOK = {
