@@ -7,6 +7,7 @@ import { extractProjects, nameOK } from "../js/projects.js";
 import { plan } from "../js/planner.js";
 import { Brain } from "../js/brain.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_INTRO } from "../js/personas.js";
+import { cleanWhisper } from "../js/accurate.js";
 import { guessLocale, UI_EN } from "../js/ui.js";
 import { LANGS, LOCALES, speechLang, inLang, TABLES, nodes, setLexLang } from "../js/lang.js";
 import { roundFor } from "../js/planner.js";
@@ -398,9 +399,15 @@ for (const [heard, want] of [["I did my b deck in computer science", "I did my B
   ["b deck", "b deck"], ["be tech", "be tech"], ["I want to be tech lead one day", "I want to be tech lead one day"], ["after graduating I could be tech support", "after graduating I could be tech support"],
   ["we looked at the deck together", "we looked at the deck together"], ["I passed the c p a exam in college", "I passed the c p a exam in college"], ["the b deck slides were for the client", "the b deck slides were for the client"], ["in my degree I'm tech focused", "in my degree I'm tech focused"], ["in college I'm deck building", "in college I'm deck building"], ["in college I'm see a lot of it", "in college I'm see a lot of it"],
   ["my degree work would be tech related", "my degree work would be tech related"], ["after college I want to be tech-focused", "after college I want to be tech-focused"], ["in college it will be tech heavy", "in college it will be tech heavy"],
-  ["in college my plan b take a job", "in college my plan b take a job"], ["I did b sc in physics at college", "I did B.Sc in physics at college"]])
+  ["in college my plan b take a job", "in college my plan b take a job"], ["I did b sc in physics at college", "I did B.Sc in physics at college"], ["I did my BTEC in Computer Science from a college in Pune.", "I did my B.Tech in Computer Science from a college in Pune."]])
   ok(correct(heard, []) === want, `education fix: "${heard}" → "${want}"`, correct(heard, []));
 ok(EDU_HINTS.every((t) => t.length >= 4) && !EDU_HINTS.some((t) => /^(BE|ME|GPA|IIT|NIT|BCA|MCA)$/.test(t)), "recognition hints skip short acronyms that would capture everyday words", EDU_HINTS);
 ok(EDU_TERMS.includes("B.Tech") && EDU_TERMS.includes("CGPA"), "the education terms list has the degrees");
+
+// ---------- 16. accurate listening: what Whisper writes for silence is dropped ----------
+section("accurate listening");
+ok(cleanWhisper(" [BLANK_AUDIO] ") === "" && cleanWhisper("(music)") === "" && cleanWhisper(" Thank you.") === "" && cleanWhisper("you") === "", "Whisper's guesses for silence are dropped");
+ok(cleanWhisper(" I built a REST API with Fast API.") === "I built a REST API with Fast API.", "a real answer is kept");
+ok(correct("I built a REST API with Fast API and PostgresQL, and deployed it on AWS.", []) === "I built a REST API with FastAPI and PostgreSQL, and deployed it on AWS.", "Whisper's spellings of skills are fixed", correct("I built a REST API with Fast API and PostgresQL, and deployed it on AWS.", []));
 
 window.results = out;
