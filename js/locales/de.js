@@ -543,6 +543,7 @@ export default {
       "9.2": "Content-Produkte konkurrieren um Aufmerksamkeit. Wie würden Sie gutes Engagement von Engagement unterscheiden, das den Nutzern nicht guttut?"
     },
     "planner.CHECK": {
+      "short": "Ihr Lebenslauf ist kurz. Ergänzen Sie ein Projekt mit dem, was Sie gebaut und verwendet haben, dann gibt es im Interview mehr zu fragen.",
       "little": "Es konnte nur sehr wenig Text gelesen werden. Wenn es ein gescanntes PDF oder ein Bild ist, kann auch die Software der Personaler es nicht lesen.",
       "noName": "Wir haben oben keinen Namen gefunden.",
       "noWork": "Es wurde kein Abschnitt Berufserfahrung oder Projekte gefunden. Daraus kommen die meisten Fragen.",

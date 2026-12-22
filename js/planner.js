@@ -434,6 +434,7 @@ export const moveOn = (lang) => vary("move" + lang, L.move[lang] || L.move.en);
 // short notes on the resume before practising (in the page's language)
 const CHECK = {
   little: { en: "Very little text could be read. If it's a scanned PDF or an image, interviewers' software can't read it either.", hi: "बहुत कम टेक्स्ट पढ़ा जा सका। अगर यह स्कैन की हुई PDF या तस्वीर है, तो कंपनियों का सॉफ़्टवेयर भी इसे नहीं पढ़ पाएगा।" },
+  short: { en: "Your resume is short. Adding a project, with what you built and used, gives the interviewer more to ask about.", hi: "आपका रिज़्यूमे छोटा है। एक प्रोजेक्ट जोड़िए, जिसमें लिखा हो कि आपने क्या बनाया और क्या इस्तेमाल किया, ताकि इंटरव्यू में पूछने के लिए ज़्यादा हो।" },
   noName: { en: "We couldn't find your name at the top.", hi: "ऊपर आपका नाम नहीं मिला।" },
   noWork: { en: "No Experience or Projects section was found. That's what most questions come from.", hi: "अनुभव या प्रोजेक्ट वाला हिस्सा नहीं मिला। ज़्यादातर सवाल वहीं से आते हैं।" },
   noSkills: { en: "No Skills section was found.", hi: "स्किल्स वाला हिस्सा नहीं मिला।" },
@@ -444,7 +445,8 @@ const CHECK = {
 };
 export function checkResume(R, lang = "en") {
   const notes = [], has = (k) => R.sections.some((s) => s.key === k), c = (k, p) => fmt(tx(CHECK[k], lang), p || {});
-  if (R.text.length < 400) notes.push({ bad: true, t: c("little") });
+  // only a file can be a scan: a resume from Fledgeboard or pasted in is already text, just short
+  if (R.text.length < 400) notes.push(R.kind === "text" ? { bad: false, t: c("short") } : { bad: true, t: c("little") });
   if (!R.name) notes.push({ bad: false, t: c("noName") });
   if (!has("experience") && !has("projects")) notes.push({ bad: true, t: c("noWork") });
   if (!has("skills")) notes.push({ bad: false, t: c("noSkills") });

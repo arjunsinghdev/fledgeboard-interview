@@ -223,6 +223,7 @@ export default {
       "9.2": "Les produits de contenu se battent pour l'attention. Comment distingueriez-vous un bon engagement d'un engagement qui n'est pas bon pour les utilisateurs ?"
     },
     "planner.CHECK": {
+      "short": "Votre CV est court. Ajoutez un projet, avec ce que vous avez réalisé et utilisé : l'intervieweur aura plus de questions à vous poser.",
       "little": "Très peu de texte a pu être lu. Si c'est un PDF scanné ou une image, les logiciels des recruteurs ne pourront pas le lire non plus.",
       "noName": "Nous n'avons pas trouvé votre nom en haut.",
       "noWork": "Aucune section Expérience ou Projets n'a été trouvée. C'est de là que viennent la plupart des questions.",

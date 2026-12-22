@@ -281,6 +281,7 @@ export default {
       "9.2": "Los productos de contenido compiten por la atención. ¿Cómo distinguirías la interacción sana de la que no es buena para los usuarios?"
     },
     "planner.CHECK": {
+      "short": "Tu currículum es corto. Si añades un proyecto, con lo que hiciste y lo que usaste, el entrevistador tendrá más sobre lo que preguntar.",
       "little": "Se pudo leer muy poco texto. Si es un PDF escaneado o una imagen, los programas de selección de las empresas tampoco podrán leerlo.",
       "noName": "No encontramos tu nombre en la parte de arriba.",
       "noWork": "No se encontró una sección de Experiencia ni de Proyectos. De ahí salen la mayoría de las preguntas.",

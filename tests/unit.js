@@ -4,7 +4,7 @@ import { fillers } from "../js/analyze.js";
 import { correct, bestAlt, joinNoDup, rankVoices, wantEdge, speakable, genderOf, voicesFor, biasable, echoOf, eduFix, EDU_TERMS, EDU_HINTS } from "../js/voice.js";
 import { readText, parse } from "../js/resume.js";
 import { extractProjects, nameOK } from "../js/projects.js";
-import { plan } from "../js/planner.js";
+import { plan, checkResume } from "../js/planner.js";
 import { Brain } from "../js/brain.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_INTRO } from "../js/personas.js";
 import { cleanWhisper } from "../js/accurate.js";
@@ -409,5 +409,14 @@ section("accurate listening");
 ok(cleanWhisper(" [BLANK_AUDIO] ") === "" && cleanWhisper("(music)") === "" && cleanWhisper(" Thank you.") === "" && cleanWhisper("you") === "", "Whisper's guesses for silence are dropped");
 ok(cleanWhisper(" I built a REST API with Fast API.") === "I built a REST API with Fast API.", "a real answer is kept");
 ok(correct("I built a REST API with Fast API and PostgresQL, and deployed it on AWS.", []) === "I built a REST API with FastAPI and PostgreSQL, and deployed it on AWS.", "Whisper's spellings of skills are fixed", correct("I built a REST API with Fast API and PostgresQL, and deployed it on AWS.", []));
+
+// ---------- 17. a short resume: only a file is suspected of being a scan ----------
+section("short resume");
+{
+  const R = parse(readText("Asha Rao\nasha@example.com\nEducation\nB.Tech Computer Science, Pune University\nSkills\nPython, SQL"));
+  const said = (kind) => checkResume({ ...R, kind }).notes.map((n) => n.t).join(" ");
+  ok(R.kind === "text" && !/scanned/.test(said("text")) && /Adding a project/.test(said("text")), "text from the builder gets the project tip, not the scan warning", said("text"));
+  ok(/scanned/.test(said("pdf")), "a PDF with hardly any text still gets the scan warning");
+}
 
 window.results = out;

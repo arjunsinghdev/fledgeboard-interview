@@ -400,6 +400,7 @@ export default {
       "9.2": "Produtos de conteúdo disputam atenção. Como você diferenciaria um engajamento bom de um engajamento que não faz bem para os usuários?"
     },
     "planner.CHECK": {
+      "short": "Seu currículo está curto. Adicione um projeto, com o que você fez e usou, para o entrevistador ter mais o que perguntar.",
       "little": "Muito pouco texto pôde ser lido. Se for um PDF escaneado ou uma imagem, os sistemas dos recrutadores também não conseguem ler.",
       "noName": "Não encontramos o seu nome no topo.",
       "noWork": "Não encontramos uma seção de Experiência ou de Projetos. É de lá que sai a maioria das perguntas.",
