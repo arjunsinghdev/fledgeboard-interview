@@ -3,7 +3,7 @@ import { readFile, readText, parse } from "./resume.js";
 import { ROLES, ROUNDS, INDIA_ROUNDS, roleOf, roleName, plan, checkResume, jobSkills, ack, thinking, roundFor } from "./planner.js";
 import { report, asText, threads, wordCount } from "./analyze.js";
 import { canListen, canSpeak, loadVoices, onVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, voicesFor, speak, cancelSpeech, openMic, micLevel, micStream, closeMic, Listener, localStatus, installLocal, correct } from "./voice.js";
-import { canAccurate, accurateState, onAccurate, prepareAccurate, writeEarly, answerText, startTake, pauseTake, clearTake, endTakes, primeTake, resetSlow } from "./accurate.js";
+import { canAccurate, accurateState, onAccurate, prepareAccurate, writeEarly, answerText, heardSoFar, talkedAt, takeMs, startTake, pauseTake, clearTake, endTakes, primeTake, resetSlow } from "./accurate.js";
 import { Brain, builtIn, gpu, modelCached } from "./brain.js";
 import { mountPip, pipState } from "./pip.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_NAME, mountFace, faceState, faceWord, faceLevel } from "./personas.js";
@@ -882,17 +882,25 @@ function endTick() {
     else { $("t-done").classList.add("is-prominent"); $("t-state").textContent = ui("tapDone"); }
     return;
   }
-  const text = listener.text(), heard = listener.heard || listenAt;
-  // a voice-like level after the last words counts as talking, unless it goes on 4 s with no words (noise)
-  const quietSince = Math.max(heard, voiceAt > heard && voiceAt - heard < 4000 ? voiceAt : 0);
+  // two sets of ears: the browser's words, and the model's own (it writes a piece every 8-20 s), so a
+  // browser that lags or hears nothing doesn't end an answer the person is still giving
+  const own = accurateOn() && accurateState() === "ready", acc = own ? heardSoFar() : { text: "", at: 0 };
+  const live = listener.text(), text = wordCount(acc.text) > wordCount(live) ? acc.text : live;
+  const heard = Math.max(listener.heard || listenAt, acc.at);
+  // a voice-like level after the last words counts as talking, unless it goes on so long with no
+  // words that it must be noise: longer with the model, since its next piece can take 20 s to come
+  const voice = own ? Math.max(voiceAt, talkedAt()) : voiceAt;
+  const quietSince = Math.max(heard, voice > heard && voice - heard < (own ? 40000 : 8000) ? voice : 0);
   const quiet = now - quietSince;
   // 20 seconds with nothing said: a check-in (spoken in natural mode, shown in own-pace mode)
-  if (!text && !checkedIn && now - listenAt > 20000 && now > thinkUntil) {
+  if (!text && !checkedIn && now - listenAt > 20000 && now - voice > 5000 && now > thinkUntil) {
     checkedIn = true;
     if (st.pace === "auto") { sayAside(line("checkIn", S.lang)); return; }
     $("t-ack").textContent = line("checkIn", S.lang);
   }
   if (st.pace !== "auto") { hideCue(); return; }
+  // they spoke and stopped, and the browser has nothing: ask the model
+  if (own && !text && takeMs() > 600 && quiet > 1500) writeEarly(live);
   // thinking time only holds back the check-in; once they speak, the usual rule applies
   if (!text || now - listenAt < 3000 || (listener.interim && now - heard < 1200)) { hideCue(); return; }
   const it = intentOf(text);
@@ -900,7 +908,7 @@ function endTick() {
   let need = silenceNeeded(text);
   if (["clarify", "repeat", "skip", "stop", "pause", "dont_know"].includes(it)) need = Math.min(need, 1800 + CUE);
   if (quiet >= need) { hideCue(); finishAnswer(false, true); return; }
-  if (quiet >= need - CUE) { if (accurateOn()) writeEarly(text); showCue(need - quiet); $("t-state").textContent = ui("gotItShort"); }
+  if (quiet >= need - CUE) { if (accurateOn()) writeEarly(live); showCue(need - quiet); $("t-state").textContent = ui("gotItShort"); }
   else { hideCue(); if ($("t-state").textContent === ui("gotItShort")) $("t-state").textContent = listenLabel(); }
 }
 // a short line while still listening (the mic pauses so it doesn't hear itself)
@@ -944,10 +952,13 @@ async function finishAnswer(skip, auto) {
   if (!typed && accurateOn()) {
     if (accurateState() === "ready") setState("thinking", ui("accurateChecking"));
     finishing = { my, text, spokeMs };
-    const w = await answerText(text);
+    const ms = takeMs(), soFar = accurateState() === "ready" ? heardSoFar().text : "", w = await answerText(text);
     if (my !== turnId || !talking) return;
     // trusted unless it heard much less than the live words
-    if (w && wordCount(w) >= Math.ceil(wordCount(text) * 0.6)) { S.heardBy = (S.heardBy || 0) + 1; text = correct(w, biasTerms()); $("t-said").textContent = text; }
+    const few = wordCount(text) < wordCount(w || soFar) * 0.6; // the browser missed much of it, so its timing is no guide
+    if (w && wordCount(w) >= Math.ceil(wordCount(text) * 0.6)) { S.heardBy = (S.heardBy || 0) + 1; text = correct(w, biasTerms()); if (!spokeMs || few) spokeMs = ms; $("t-said").textContent = text; }
+    // it couldn't finish, but what it had is better than what the browser heard
+    else if (few && soFar) { text = correct(soFar, biasTerms()); spokeMs = ms; }
   }
   // optional: check the words before they count
   if (st.review && text && !typed) { text = await reviewText(text); if (my !== turnId || !talking) return; }
@@ -1155,7 +1166,7 @@ $("t-repeat").addEventListener("click", () => {
     if (my !== turnId || !talking) return;
     phase = "listening"; $("t-done").disabled = false;
     if (typed) { setState("idle", listenLabel()); $("t-type").focus(); }
-    else listen(carry && carry.text ? carry : null);
+    else listen(carry && carry.text ? carry : null, takeMs() > 600);
   });
 });
 $("t-mode").addEventListener("click", () => setMode(!typed));

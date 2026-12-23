@@ -32,8 +32,10 @@ export function prepareAccurate() {
 // one clip's words: "" when nothing was said in it, null when the model can't say
 function transcribe(audio) {
   if (state !== "ready") return { id: 0, words: Promise.resolve(null) };
-  const id = ++seq;
-  return { id, words: new Promise((res) => { pending.set(id, res); worker.postMessage({ type: "run", id, audio }, [audio.buffer]); }) };
+  const id = ++seq, job = { id, at: loudAt, got: "" };
+  job.words = new Promise((res) => { pending.set(id, res); worker.postMessage({ type: "run", id, audio }, [audio.buffer]); });
+  job.words.then((t) => { job.got = t && !looped(t) ? cleanWhisper(t) : ""; });
+  return job;
 }
 // a clip no longer wanted mustn't hold up the next one
 function drop(job) {
@@ -59,18 +61,22 @@ export function cleanWhisper(t) {
 const RATE = 16000, FRAME = 4096, PIECE = RATE * 8, PIECE_MAX = RATE * 20, MIN = RATE * 0.4;
 let actx = null, node = null, src = null, on = false, strikes = 0;
 let frames = [], levels = [], size = 0, parts = [], early = null, floor = 1;
+let loudAt = 0, spoke = [0, 0], done = 0; // when speech was last heard; its first and last second in this take
 // speech, against the room's own noise. Capped, so someone who talks from the first moment, or
 // without a pause, is never taken for the noise.
 const loud = (v) => v > Math.min(0.02, Math.max(0.01, floor * 3));
 // anything above near silence: soft speech too, so it is only for "was nothing said at all?"
-const faint = (v) => v > Math.min(0.02, Math.max(0.004, floor * 1.8));
+const faint = (v) => v > Math.min(0.02, Math.max(0.0025, floor * 1.8));
+// someone talking, softly too. Not capped, so steady noise, however loud, stops counting.
+const voiced = (v) => v > Math.max(0.0025, floor * 2.5);
 const joined = () => { const out = new Float32Array(size); let o = 0; for (const c of frames) { out.set(c, o); o += c.length; } return out; };
 // takes one frame of audio; exported for the tests
 export function pushFrame(d) {
   let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
   const v = Math.sqrt(sum / d.length);
   floor = v < floor ? v : floor + (v - floor) * 0.01;
-  frames.push(d); levels.push(v); size += d.length;
+  frames.push(d); levels.push(v); size += d.length; done += d.length;
+  if (voiced(v)) { loudAt = performance.now(); spoke = [spoke[1] ? spoke[0] : done - d.length, done]; }
   if (size >= PIECE_MAX || (size >= PIECE && !loud(v) && !loud(levels[levels.length - 2]))) cut();
 }
 function cut(words) {
@@ -87,10 +93,19 @@ export function writeEarly(words = "") {
   if (early) drop(early.job);
   early = { at: levels.length, words, job: transcribe(joined()) };
 }
+// what the model has written so far in this answer, and when the last of it was said. For telling
+// whether the person is still talking, when the browser's recogniser lags or hears nothing.
+export function heardSoFar() {
+  const jobs = [...parts, early && early.job].filter((j) => j && j.got);
+  return { text: jobs.map((j) => j.got).join(" "), at: jobs.reduce((m, j) => Math.max(m, j.at), 0) };
+}
+export const talkedAt = () => loudAt;
+// how long the person has talked in this answer, pauses included
+export const takeMs = () => (spoke[1] - spoke[0]) / RATE * 1000;
 // everything said since clearTake(), or "" if any of it couldn't be written in time (the live words stand)
 export async function answerText(words = "", ms = 12000) {
   on = false; cut(words);
-  const mine = parts; parts = [];
+  const mine = parts; parts = []; spoke = [0, 0]; done = 0;
   if (state !== "ready" || !mine.length) { mine.forEach(drop); return ""; }
   let t;
   const late = new Promise((res) => { t = setTimeout(() => res(null), ms); });
@@ -124,7 +139,7 @@ export function startTake(stream) {
 }
 // stops adding audio (while the interviewer talks) without losing what's kept
 export function pauseTake() { on = false; }
-export function clearTake() { parts.forEach(drop); if (early) drop(early.job); frames = []; levels = []; size = 0; parts = []; early = null; }
+export function clearTake() { parts.forEach(drop); if (early) drop(early.job); frames = []; levels = []; size = 0; parts = []; early = null; spoke = [0, 0]; done = 0; }
 export function endTakes() {
   on = false; clearTake(); floor = 1;
   try { if (src) src.disconnect(); if (node) node.disconnect(); } catch (e) {}

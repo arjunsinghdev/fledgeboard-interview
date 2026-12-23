@@ -7,7 +7,7 @@ import { extractProjects, nameOK } from "../js/projects.js";
 import { plan, checkResume } from "../js/planner.js";
 import { Brain } from "../js/brain.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_INTRO } from "../js/personas.js";
-import { cleanWhisper, looped, prepareAccurate, pushFrame, writeEarly, answerText, clearTake, accurateState, resetSlow } from "../js/accurate.js";
+import { cleanWhisper, looped, prepareAccurate, pushFrame, writeEarly, answerText, heardSoFar, takeMs, clearTake, accurateState, resetSlow } from "../js/accurate.js";
 import { guessLocale, UI_EN } from "../js/ui.js";
 import { LANGS, LOCALES, speechLang, inLang, TABLES, nodes, setLexLang } from "../js/lang.js";
 import { roundFor } from "../js/planner.js";
@@ -433,6 +433,12 @@ ok(bestAlt([{ transcript: "I wrote it in pie", confidence: 0.8 }, { transcript: 
   fresh(); talk(4, 0.03); for (let i = 0; i < 20; i++) { talk(0.3, 0.025); writeEarly("same words"); }
   ok(runs.length === 1, "a noisy room doesn't start the same answer again and again", runs);
   fresh(); quiet(1); talk(4); quiet(1); writeEarly("a"); talk(3, 0.013); t = await answerText("a"); ok(runs.length === 2, "soft words after an early start are still heard", runs);
+  fresh(); talk(9); quiet(1); await new Promise((r) => setTimeout(r, 30));
+  ok(heardSoFar().text === "piece1" && heardSoFar().at > 0, "words the model has written count while the person still talks", heardSoFar());
+  quiet(2); ok(Math.abs(takeMs() - 9000) < 600, "talking time leaves out the silence at the end", takeMs());
+  clearTake(); ok(heardSoFar().text === "" && takeMs() === 0, "nothing is carried into the next answer");
+  fresh(); talk(2); quiet(2); writeEarly(""); await new Promise((r) => setTimeout(r, 30));
+  ok(heardSoFar().text === "piece1", "a short answer the browser missed is still noticed", heardSoFar()); clearTake();
   say = (n) => (n === 1 ? "the long part" : " [BLANK_AUDIO]");
   fresh(); talk(19); quiet(1); talk(0.6); ok((await answerText()) === "the long part", "a cough at the end doesn't lose the answer");
   say = (n) => (n === 1 ? "the long part" : null);
