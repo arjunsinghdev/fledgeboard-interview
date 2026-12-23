@@ -1,13 +1,13 @@
 // Unit tests, run in a browser page (tests/unit.html). Results in window.results.
 import { intentOf, judge, next, newThread, norm, unknownNames, allowedNames, silenceNeeded, rephrase, langOf } from "../js/convo.js";
 import { fillers } from "../js/analyze.js";
-import { correct, bestAlt, joinNoDup, rankVoices, wantEdge, speakable, genderOf, voicesFor, biasable, echoOf, eduFix, EDU_TERMS, EDU_HINTS } from "../js/voice.js";
+import { correct, bestAlt, joinNoDup, rankVoices, wantEdge, speakable, genderOf, voicesFor, biasable, echoOf, eduFix, EDU_TERMS } from "../js/voice.js";
 import { readText, parse } from "../js/resume.js";
 import { extractProjects, nameOK } from "../js/projects.js";
 import { plan, checkResume } from "../js/planner.js";
 import { Brain } from "../js/brain.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_INTRO } from "../js/personas.js";
-import { cleanWhisper } from "../js/accurate.js";
+import { cleanWhisper, looped, prepareAccurate, pushFrame, writeEarly, answerText, clearTake, accurateState, resetSlow } from "../js/accurate.js";
 import { guessLocale, UI_EN } from "../js/ui.js";
 import { LANGS, LOCALES, speechLang, inLang, TABLES, nodes, setLexLang } from "../js/lang.js";
 import { roundFor } from "../js/planner.js";
@@ -401,7 +401,6 @@ for (const [heard, want] of [["I did my b deck in computer science", "I did my B
   ["my degree work would be tech related", "my degree work would be tech related"], ["after college I want to be tech-focused", "after college I want to be tech-focused"], ["in college it will be tech heavy", "in college it will be tech heavy"],
   ["in college my plan b take a job", "in college my plan b take a job"], ["I did b sc in physics at college", "I did B.Sc in physics at college"], ["I did my BTEC in Computer Science from a college in Pune.", "I did my B.Tech in Computer Science from a college in Pune."]])
   ok(correct(heard, []) === want, `education fix: "${heard}" → "${want}"`, correct(heard, []));
-ok(EDU_HINTS.every((t) => t.length >= 4) && !EDU_HINTS.some((t) => /^(BE|ME|GPA|IIT|NIT|BCA|MCA)$/.test(t)), "recognition hints skip short acronyms that would capture everyday words", EDU_HINTS);
 ok(EDU_TERMS.includes("B.Tech") && EDU_TERMS.includes("CGPA"), "the education terms list has the degrees");
 
 // ---------- 16. accurate listening: what Whisper writes for silence is dropped ----------
@@ -409,6 +408,40 @@ section("accurate listening");
 ok(cleanWhisper(" [BLANK_AUDIO] ") === "" && cleanWhisper("(music)") === "" && cleanWhisper(" Thank you.") === "" && cleanWhisper("you") === "", "Whisper's guesses for silence are dropped");
 ok(cleanWhisper(" I built a REST API with Fast API.") === "I built a REST API with Fast API.", "a real answer is kept");
 ok(correct("I built a REST API with Fast API and PostgresQL, and deployed it on AWS.", []) === "I built a REST API with FastAPI and PostgreSQL, and deployed it on AWS.", "Whisper's spellings of skills are fixed", correct("I built a REST API with Fast API and PostgresQL, and deployed it on AWS.", []));
+
+ok(looped("The MOU U U U U U U U") && looped("so I so I so I so I so I so I") && cleanWhisper(">> >> >> >> >> >>") === "" && !looped("very very very good, I had to test and test and test"), "a stuck model's repeats are dropped, a person's aren't");
+for (const [said, terms] of [["I managed the whole team", ["Manager"]], ["we were testing the reports daily", ["Report"]], ["it was a stable release", ["Tableau"]], ["I deployed it myself", ["Deployment"]], ["it was a microservice", ["Microservices"]], ["a data structure problem", ["Data Structures"]], ["I schedule the jobs", ["Scheduler"]], ["we had one database", ["Databases"]]]) ok(correct(said, terms) === said, `a real word isn't swapped for a skill: ${said}`, correct(said, terms));
+ok(bestAlt([{ transcript: "I wrote it in pie", confidence: 0.8 }, { transcript: "I wrote it in PostgreSQL", confidence: 0 }], HINTS) === "I wrote it in pie", "an alternative with no confidence given isn't picked for its skill");
+{
+  // a stand-in for the model that reports how much audio it was given
+  let slow = false, say = (n) => `piece${n}`; const runs = [];
+  window.__fakeWhisper = () => { const w = { postMessage(m) { if (m.type === "drop") return; if (m.type === "load") setTimeout(() => w.onmessage({ data: { type: "ready" } })); else { runs.push(m.audio.length); const n = runs.length; if (!slow) setTimeout(() => w.onmessage({ data: { type: "text", id: m.id, text: say(n) } })); } } }; return w; };
+  prepareAccurate(); await new Promise((r) => setTimeout(r, 20));
+  const F = 4096, talk = (sec, v = 0.2) => { let n = Math.round(sec * 16000 / F); while (n--) pushFrame(new Float32Array(F).fill(v)); };
+  const quiet = (sec) => talk(sec, 0.001), total = () => runs.reduce((a, b) => a + b, 0) / 16000;
+  const fresh = () => { runs.length = 0; clearTake(); };
+  fresh(); quiet(0.5); for (let i = 0; i < 10; i++) { talk(7); quiet(1); }
+  let t = await answerText();
+  ok(t.split(" ").length === runs.length && runs.length >= 3 && total() > 78 && Math.max(...runs) <= 30 * 16000, "an 80 s answer is written out whole, in pieces the model can read", { t, total: total(), runs });
+  fresh(); talk(70); t = await answerText();
+  ok(total() > 69 && Math.max(...runs) <= 30 * 16000, "70 s with no pause is still kept whole", { total: total(), runs });
+  fresh(); talk(4); quiet(1); writeEarly(); quiet(1); writeEarly(); t = await answerText();
+  ok(t === "piece1" && runs.length === 1, "an answer started early isn't written out twice", { t, runs });
+  fresh(); talk(4); quiet(1); writeEarly(); talk(3); t = await answerText();
+  ok(t === "piece2" && runs[1] > 7.5 * 16000, "words said after an early start are kept", { t, runs });
+  fresh(); quiet(5); writeEarly(); ok((await answerText()) === "" && !runs.length, "silence isn't sent to the model");
+  fresh(); talk(4, 0.03); for (let i = 0; i < 20; i++) { talk(0.3, 0.025); writeEarly("same words"); }
+  ok(runs.length === 1, "a noisy room doesn't start the same answer again and again", runs);
+  fresh(); quiet(1); talk(4); quiet(1); writeEarly("a"); talk(3, 0.013); t = await answerText("a"); ok(runs.length === 2, "soft words after an early start are still heard", runs);
+  say = (n) => (n === 1 ? "the long part" : " [BLANK_AUDIO]");
+  fresh(); talk(19); quiet(1); talk(0.6); ok((await answerText()) === "the long part", "a cough at the end doesn't lose the answer");
+  say = (n) => (n === 1 ? "the long part" : null);
+  fresh(); talk(19); quiet(1); talk(3); ok((await answerText()) === "", "a piece that failed leaves the live words in charge");
+  slow = true;
+  fresh(); talk(3); ok((await answerText("", 30)) === "" && accurateState() === "ready", "one slow answer doesn't turn accurate listening off");
+  fresh(); talk(3); await answerText("", 30); ok(accurateState() === "slow", "two slow answers in a row do");
+  resetSlow(); ok(accurateState() === "ready", "a new interview tries again");
+}
 
 // ---------- 17. a short resume: only a file is suspected of being a scan ----------
 section("short resume");

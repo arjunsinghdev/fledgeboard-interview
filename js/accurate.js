@@ -1,4 +1,4 @@
-// Accurate listening (optional, English): while the browser's recogniser shows words live,
+// Accurate listening (English): while the browser's recogniser shows words live,
 // the answer's audio is kept, and when the answer ends a small Whisper model, run on this
 // device in a worker, writes it out again. If it isn't ready or takes too long, the live
 // words stand. Nothing leaves the device but the one-time model download.
@@ -9,7 +9,7 @@ const emit = () => listeners.forEach((f) => { try { f(state, progress); } catch 
 export const canAccurate = () => typeof Worker !== "undefined" && !!(window.AudioContext || window.webkitAudioContext) && typeof WebAssembly === "object";
 export const accurateState = () => state;
 // a new interview gives a slow device another chance
-export function resetSlow() { if (state === "slow") { state = "ready"; emit(); } }
+export function resetSlow() { strikes = 0; if (state === "slow") { state = "ready"; emit(); } }
 export function onAccurate(f) { listeners.add(f); return () => listeners.delete(f); }
 
 // starts the one-time download and load; safe to call again
@@ -22,39 +22,90 @@ export function prepareAccurate() {
     const m = e.data || {};
     if (m.type === "progress") { progress = m.p; emit(); }
     else if (m.type === "ready") { state = "ready"; progress = 1; emit(); }
-    else if (m.type === "failed") { state = "failed"; emit(); pending.forEach((r) => r("")); pending.clear(); }
-    else if (m.type === "text" && pending.has(m.id)) { pending.get(m.id)(String(m.text || "")); pending.delete(m.id); }
+    else if (m.type === "failed") { state = "failed"; emit(); pending.forEach((r) => r(null)); pending.clear(); }
+    else if (m.type === "text" && pending.has(m.id)) { pending.get(m.id)(m.text == null ? null : String(m.text)); pending.delete(m.id); }
   };
-  worker.onerror = () => { state = "failed"; emit(); pending.forEach((r) => r("")); pending.clear(); };
+  worker.onerror = () => { state = "failed"; emit(); pending.forEach((r) => r(null)); pending.clear(); };
   worker.postMessage({ type: "load" });
 }
 
-// the answer's words from its audio, or "" when the model can't say in time
-export function transcribe(audio, ms = 5000) {
-  if (state !== "ready" || !audio || audio.length < 16000 * 0.4) return Promise.resolve("");
-  if (audio.length > 16000 * 30) audio = audio.slice(audio.length - 16000 * 30); // the last 30 s
+// one clip's words: "" when nothing was said in it, null when the model can't say
+function transcribe(audio) {
+  if (state !== "ready") return { id: 0, words: Promise.resolve(null) };
   const id = ++seq;
-  return new Promise((res) => {
-    const t = setTimeout(() => { pending.delete(id); state = "slow"; emit(); res(""); }, ms);
-    pending.set(id, (x) => { clearTimeout(t); res(x); });
-    worker.postMessage({ type: "run", id, audio }, [audio.buffer]);
-  });
+  return { id, words: new Promise((res) => { pending.set(id, res); worker.postMessage({ type: "run", id, audio }, [audio.buffer]); }) };
+}
+// a clip no longer wanted mustn't hold up the next one
+function drop(job) {
+  if (!job || !pending.has(job.id)) return;
+  pending.get(job.id)(null); pending.delete(job.id);
+  worker.postMessage({ type: "drop", id: job.id });
 }
 
+// Whisper sometimes gets stuck on a word or two: "the the the the the the"
+export const looped = (t) => /(?:^|\s)(\S+(?:\s\S+){0,2})(?:\s\1){4,}(?=\s|$)/i.test(t);
 // what Whisper writes for silence or noise
 export function cleanWhisper(t) {
   t = String(t || "").replace(/\[[^\]]*\]|\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
   if (!/[\p{L}\d]/u.test(t)) return "";
+  if (looped(t)) return "";
   if (/^(thank you\.?|thanks for watching!?|you)$/i.test(t)) return ""; // its usual guesses for near silence
   return t;
 }
 
 // ---------- the answer's audio, at 16 kHz ----------
-let actx = null, node = null, src = null, chunks = [], size = 0, on = false;
-const MAX = 16000 * 90;
+// Whisper reads at most 30 s at a time. A long answer is cut at a pause and each piece is
+// written out while the person is still talking, so nothing is lost and little is left at the end.
+const RATE = 16000, FRAME = 4096, PIECE = RATE * 18, PIECE_MAX = RATE * 28, MIN = RATE * 0.4;
+let actx = null, node = null, src = null, on = false, strikes = 0;
+let frames = [], levels = [], size = 0, parts = [], early = null, floor = 1;
+// speech, against the room's own noise. Capped, so someone who talks from the first moment, or
+// without a pause, is never taken for the noise.
+const loud = (v) => v > Math.min(0.02, Math.max(0.01, floor * 3));
+// anything above near silence: soft speech too, so it is only for "was nothing said at all?"
+const faint = (v) => v > Math.min(0.02, Math.max(0.004, floor * 1.8));
+const joined = () => { const out = new Float32Array(size); let o = 0; for (const c of frames) { out.set(c, o); o += c.length; } return out; };
+// takes one frame of audio; exported for the tests
+export function pushFrame(d) {
+  let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+  const v = Math.sqrt(sum / d.length);
+  floor = v < floor ? v : floor + (v - floor) * 0.01;
+  frames.push(d); levels.push(v); size += d.length;
+  if (size >= PIECE_MAX || (size >= PIECE && !loud(v) && !loud(levels[levels.length - 2]))) cut();
+}
+function cut(words) {
+  if (size >= MIN && levels.some(faint)) {
+    if (early && early.words === words && !levels.slice(early.at).some(faint)) parts.push(early.job);
+    else { if (early) drop(early.job); parts.push(transcribe(joined())); }
+  } else if (early) drop(early.job);
+  frames = []; levels = []; size = 0; early = null;
+}
+// the answer looks finished: start on it now, so it is ready sooner. Used only if nothing more is
+// said. words: the live words so far; a new start needs new words, or a noisy room would keep starting.
+export function writeEarly(words = "") {
+  if (state !== "ready" || size < MIN || !levels.some(faint) || (early && early.words === words)) return;
+  if (early) drop(early.job);
+  early = { at: levels.length, words, job: transcribe(joined()) };
+}
+// everything said since clearTake(), or "" if any of it couldn't be written in time (the live words stand)
+export async function answerText(words = "", ms = 12000) {
+  on = false; cut(words);
+  const mine = parts; parts = [];
+  if (state !== "ready" || !mine.length) { mine.forEach(drop); return ""; }
+  let t;
+  const late = new Promise((res) => { t = setTimeout(() => res(null), ms); });
+  const got = await Promise.race([Promise.all(mine.map((j) => j.words)), late]);
+  clearTimeout(t);
+  // one slow answer can be bad luck; two in a row and the device isn't up to it
+  if (!got) { mine.forEach(drop); if (++strikes >= 2 && state === "ready") { state = "slow"; emit(); } return ""; }
+  strikes = 0;
+  // a cough at the end is a piece with no words, and is left out; a piece that failed or got stuck would leave a hole
+  if (got.some((x) => x == null || looped(x))) return "";
+  return got.map(cleanWhisper).filter(Boolean).join(" ");
+}
 export function primeTake() {
   if (actx) return;
-  try { const AC = window.AudioContext || window.webkitAudioContext; actx = new AC({ sampleRate: 16000 }); actx.resume().catch(() => {}); } catch (e) { actx = null; }
+  try { const AC = window.AudioContext || window.webkitAudioContext; actx = new AC({ sampleRate: RATE }); actx.resume().catch(() => {}); } catch (e) { actx = null; }
 }
 export function startTake(stream) {
   if (!stream) return;
@@ -62,8 +113,8 @@ export function startTake(stream) {
   if (actx && !src) {
     try {
       src = actx.createMediaStreamSource(stream);
-      node = actx.createScriptProcessor(4096, 1, 1);
-      node.onaudioprocess = (e) => { if (!on || size >= MAX) return; const d = new Float32Array(e.inputBuffer.getChannelData(0)); chunks.push(d); size += d.length; };
+      node = actx.createScriptProcessor(FRAME, 1, 1);
+      node.onaudioprocess = (e) => { if (on) pushFrame(new Float32Array(e.inputBuffer.getChannelData(0))); };
       src.connect(node); node.connect(actx.destination);
     } catch (e) { src = null; return; }
   }
@@ -73,16 +124,9 @@ export function startTake(stream) {
 }
 // stops adding audio (while the interviewer talks) without losing what's kept
 export function pauseTake() { on = false; }
-export function clearTake() { chunks = []; size = 0; }
-export function takeAudio() {
-  on = false;
-  const out = new Float32Array(size); let o = 0;
-  for (const c of chunks) { out.set(c, o); o += c.length; }
-  clearTake();
-  return out;
-}
+export function clearTake() { parts.forEach(drop); if (early) drop(early.job); frames = []; levels = []; size = 0; parts = []; early = null; }
 export function endTakes() {
-  on = false; clearTake();
+  on = false; clearTake(); floor = 1;
   try { if (src) src.disconnect(); if (node) node.disconnect(); } catch (e) {}
   if (actx) actx.close().catch(() => {});
   actx = node = src = null;

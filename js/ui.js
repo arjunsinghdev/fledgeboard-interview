@@ -286,7 +286,7 @@ export const UI_EN = {
   "countNote": "Counts visits anonymously (no cookies).",
   "interviewers": "Interviewers",
   "accurateLabel": "Accurate listening (English)",
-  "accurateWhy": "A small speech model runs on this device and writes out each answer again from its audio. It downloads about 90 MB once and adds about a second per answer.",
+  "accurateWhy": "A small speech model runs on this device and writes out each answer again from its audio. It hears Indian and other accents much better than the browser does. It downloads once, usually up to 75 MB, and adds a few seconds per answer.",
   "accurateLoading": "Downloading the speech model… {n}%",
   "accurateReady": "Accurate listening is ready. Each answer is written out again on this device.",
   "accurateFailed": "The speech model couldn't load here, so the browser's own listening is used.",
