@@ -10,7 +10,7 @@
   <meta property="og:title" content="Fledgeboard Interview: practise interviews out loud, free">
   <meta property="og:description" content="Cross-questions on your projects and the job, in your language. No account. Runs in your browser.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/app.css?v=8">
+  <link rel="stylesheet" href="css/app.css?v=9">
   <script>try { var t = localStorage.getItem("fbi_theme"); if (t) document.documentElement.dataset.theme = JSON.parse(t); } catch (e) {}</script>
 </head>
 <body>
@@ -35,10 +35,9 @@
         <div class="hero__copy">
           <p class="eyebrow"><span class="dot"></span> <span data-i="eyebrow">Free · no account · in your language</span></p>
           <h1><span data-i="heroA">Practise your next interview</span> <em data-i="heroB">out loud.</em></h1>
-          <div class="homesets"><span class="muted" data-i="interviewers">Interviewers</span> <div class="seg sets" id="home-sets" role="radiogroup" aria-label="Interviewers" data-i-al="alSets"></div></div>
           <p class="lede" data-i="lede">A practice interviewer asks about your projects and the job, cross-questions what you say like a real one, and then shows you exactly what to fix.</p>
         </div>
-        <div class="hero__pip"><div class="pip pip--hero" id="pip-hero" data-state="idle"></div><div class="bubble" id="hero-bubble" data-i="bubble">Hi, I'm Pip. Drop your resume and pick an interviewer.</div></div>
+        <div class="hero__pip"><div class="pip pip--hero" id="pip-hero" data-state="idle"></div><div class="bubble" id="hero-bubble" role="status" hidden></div></div>
       </div>
 
       <div class="card fbcard" id="fb-card" hidden>
@@ -121,42 +120,9 @@
       <div class="head"><button class="back" type="button" id="setup-back" aria-label="Back" data-i-al="alBack">←</button><div><p class="eyebrow" data-i="step2of2">Step 2 of 2</p><h2 data-i="setupH">Set up your interview</h2></div></div>
       <div class="setup">
         <div class="setup__main">
-          <div class="card">
-            <h3 class="h3" data-i="yourInterviewer">Your interviewer</h3>
-            <div class="seg sets" id="sets" role="radiogroup" aria-label="Interviewers" data-i-al="alSets"></div>
-            <div class="personas" role="radiogroup" aria-label="Interviewer" data-i-al="alInterviewer" id="personas"></div>
-            <span class="label" data-i="language">Language</span>
-            <div class="seg seg--wrap" role="radiogroup" aria-label="Language" data-i-al="alLanguage" id="lang">
-            </div>
-          </div>
-
-          <div class="card row" id="row-mic">
-            <span class="row__ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></span>
-            <div class="row__t"><b data-i="mic">Microphone</b><span id="mic-t" data-i="micWhy">So the interviewer can hear you. Your browser will ask.</span><div class="meter" id="meter" hidden><i></i></div><p class="heard" id="heard" hidden></p></div>
-            <div class="row__btns"><button class="btn btn--dark" type="button" id="mic-btn" data-i="allowMic">Allow microphone</button><button class="btn btn--ghost" type="button" id="mic-test" hidden data-i="test5">Test for 5 s</button></div>
-          </div>
-          <div class="card row">
-            <span class="row__ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h4l5 4v-13l-5 4Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></span>
-            <div class="row__t"><b data-i="voiceH">Interviewer's voice</b><span data-i="voiceWhy">Play a line to check how it sounds.</span>
-              <select id="voice" class="select select--inline" aria-label="Interviewer's voice" data-i-al="alVoice"></select>
-              <span class="fine" id="voice-hint" hidden></span></div>
-            <button class="btn btn--ghost" type="button" id="voice-test" data-i="playTest">Play test</button>
-          </div>
-          <div class="card row">
-            <span class="row__ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="6.5" width="13" height="11" rx="2.5"/><path d="m16 11 5-3v8l-5-3"/></svg></span>
-            <div class="row__t"><b data-i="camera">Camera <small data-i="optional">optional</small></b><span data-i="camWhy">Only you see it, to practise eye contact. Never recorded.</span></div>
-            <label class="switch"><input type="checkbox" id="cam"><span aria-hidden="true"></span><span class="sr" data-i="showCam">Show my camera</span></label>
-          </div>
-
-          <div class="card">
-            <h3 class="h3" data-i="theInterview">The interview</h3>
-            <div class="fields">
+          <div class="card fields">
               <label class="label" for="role" data-i="roleLabel">Role you're preparing for</label>
               <div class="rolebox"><input id="role" list="roles" placeholder="e.g. Software engineer, Data analyst" data-i-ph="phRole" autocomplete="off"><datalist id="roles"></datalist></div>
-              <label class="label" for="company" data-i="company">Company <span class="opt" data-i="optional">optional</span></label>
-              <input id="company" placeholder="e.g. Razorpay, a fintech startup" data-i-ph="phCompany" autocomplete="off">
-              <label class="label" for="round" data-i="round">Round <span class="opt" data-i="roundNote">in the style of; not any company's real questions</span></label>
-              <select id="round" class="select"></select>
               <details class="jobbox" id="jobbox">
                 <summary data-i="addJob">Add the job you're applying for <span class="opt" data-i="addJobNote">optional, better questions</span></summary>
                 <label class="label" for="job-link" data-i="jobLink">A Fledgeboard, Greenhouse, Lever or Ashby job link</label>
@@ -165,10 +131,28 @@
                 <textarea id="job-text" rows="4" placeholder="Paste the job description" data-i-ph="phJobText"></textarea>
                 <p class="fine" id="job-t" role="status"></p>
               </details>
+              <span class="label" data-i="yourInterviewer">Your interviewer</span>
+              <div class="personas" role="radiogroup" aria-label="Interviewer" data-i-al="alInterviewer" id="personas"></div>
               <span class="label" data-i="length">Length</span>
               <div class="seg" role="radiogroup" aria-label="Length" data-i-al="alLength" id="len">
                 <button type="button" role="radio" data-v="15" data-i="min15">15 min</button><button type="button" role="radio" data-v="30" data-i="min30">30 min</button><button type="button" role="radio" data-v="45" data-i="min45">45 min</button>
               </div>
+          </div>
+
+          <div class="card row" id="row-mic">
+            <span class="row__ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></span>
+            <div class="row__t"><b data-i="mic">Microphone</b><span id="mic-t" data-i="micWhy">So the interviewer can hear you. Your browser will ask.</span><div class="meter" id="meter" hidden><i></i></div><p class="heard" id="heard" hidden></p></div>
+            <div class="row__btns"><button class="btn btn--dark" type="button" id="mic-btn" data-i="allowMic">Allow microphone</button><button class="btn btn--ghost" type="button" id="mic-test" hidden data-i="test5">Test for 5 s</button></div>
+          </div>
+          <details class="card more" id="more">
+            <summary><b data-i="moreOptions">More options</b> <span class="muted" id="more-now"></span></summary>
+            <div class="fields">
+              <span class="label" data-i="interviewers">Interviewers</span>
+              <div class="seg sets" id="sets" role="radiogroup" aria-label="Interviewers" data-i-al="alSets"></div>
+              <label class="label" for="company" data-i="company">Company <span class="opt" data-i="optional">optional</span></label>
+              <input id="company" placeholder="e.g. Razorpay, a fintech startup" data-i-ph="phCompany" autocomplete="off">
+              <label class="label" for="round" data-i="round">Round <span class="opt" data-i="roundNote">in the style of; not any company's real questions</span></label>
+              <select id="round" class="select"></select>
               <span class="label" data-i="howHard">How hard</span>
               <div class="seg" role="radiogroup" aria-label="How hard" data-i-al="alHard" id="style">
                 <button type="button" role="radio" data-v="friendly" data-i="friendly">Friendly</button><button type="button" role="radio" data-v="realistic" data-i="realistic">Realistic</button><button type="button" role="radio" data-v="tough" data-i="tough">Tough</button>
@@ -180,21 +164,35 @@
               </div>
               <label class="check"><input type="checkbox" id="review" data-i="reviewEach"> Let me check each answer's text before it counts</label>
             </div>
+          <div class="row">
+            <span class="row__ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h4l5 4v-13l-5 4Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></span>
+            <div class="row__t"><b data-i="voiceH">Interviewer's voice</b><span data-i="voiceWhy">Play a line to check how it sounds.</span>
+              <select id="voice" class="select select--inline" aria-label="Interviewer's voice" data-i-al="alVoice"></select>
+              <span class="fine" id="voice-hint" hidden></span></div>
+            <button class="btn btn--ghost" type="button" id="voice-test" data-i="playTest">Play test</button>
           </div>
+          <div class="row">
+            <span class="row__ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="6.5" width="13" height="11" rx="2.5"/><path d="m16 11 5-3v8l-5-3"/></svg></span>
+            <div class="row__t"><b data-i="camera">Camera <small data-i="optional">optional</small></b><span data-i="camWhy">Only you see it, to practise eye contact. Never recorded.</span></div>
+            <label class="switch"><input type="checkbox" id="cam"><span aria-hidden="true"></span><span class="sr" data-i="showCam">Show my camera</span></label>
+          </div>
+            <div class="tier" id="tier">
+              <p class="tier__now" id="tier-now"></p>
+              <div id="tier-opts"></div>
+              <div id="rec-opts"></div>
+            </div>
+          </details>
         </div>
 
         <aside class="setup__side">
           <div class="card pipcard">
             <div class="face face--card" id="face-setup" data-state="idle"></div>
             <b id="who-name">Meera</b><span class="muted" id="who-role">HR, talent team</span>
+            <p class="fine" id="who-blurb"></p>
             <div class="cover" id="cover" hidden><b data-i="cover">What this interview will cover</b><span class="muted" id="cover-name"></span><ul id="cover-list"></ul></div>
-            <ol class="plan" id="plan"></ol>
-            <div class="tier" id="tier">
-              <p class="tier__now" id="tier-now"></p>
-              <div id="tier-opts"></div>
-              <div id="rec-opts"></div>
-            </div>
+            <p class="plan" id="plan"></p>
             <button class="hold" type="button" id="start" aria-describedby="start-hint"><span class="hold__fill" aria-hidden="true"></span><span class="hold__t" data-i="holdStart">Hold to start</span></button>
+            <p class="fine center" id="acc-side" aria-live="polite" hidden></p>
             <p class="fine center" id="start-hint" data-i="holdHint">Press and hold, or press Enter.</p>
           </div>
         </aside>
@@ -269,11 +267,12 @@
     </section>
   </main>
 
-  <footer class="foot">
+  <footer class="foot"><details>
+    <summary data-i="aboutPrivacy">About this site and your privacy</summary>
     <p data-i="footPart">Part of <a href="https://arjunsinghdev.github.io/fledgeboard/">Fledgeboard</a><span data-i="footText">, free job search straight from company career pages. The interviewers are software, not people, and they know nothing real about any company. Your resume, answers and reports are kept on this device; this site has no server that stores them. Two things can go to your browser's speech service: your voice, when your browser turns it into text (Chrome and Edge send it to Google or Microsoft unless on-device recognition is on; type your answers to avoid that), and the interviewer's lines, which can quote your resume, if you pick a voice marked &ldquo;online&rdquo;. Feedback is a practice aid, not a hiring score.</span></p>
     <p class="fine" data-i="countNote">Counts visits anonymously (no cookies).</p>
-  </footer>
+  </details></footer>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script type="module" src="js/app.js?v=8"></script>
+  <script type="module" src="js/app.js?v=9"></script>
 </body>
 </html>
