@@ -3,7 +3,7 @@ import { readFile, readText, parse } from "./resume.js";
 import { ROLES, ROUNDS, INDIA_ROUNDS, roleOf, roleName, plan, checkResume, jobSkills, ack, thinking, roundFor } from "./planner.js";
 import { report, asText, threads, wordCount } from "./analyze.js";
 import { canListen, canSpeak, loadVoices, onVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, voicesFor, speak, cancelSpeech, openMic, micLevel, micStream, closeMic, Listener, localStatus, installLocal, correct } from "./voice.js";
-import { canAccurate, accurateState, onAccurate, prepareAccurate, transcribe, cleanWhisper, startTake, pauseTake, clearTake, takeAudio, endTakes, primeTake, resetSlow } from "./accurate.js";
+import { canAccurate, accurateState, onAccurate, prepareAccurate, writeEarly, answerText, startTake, pauseTake, clearTake, endTakes, primeTake, resetSlow } from "./accurate.js";
 import { Brain, builtIn, gpu, modelCached } from "./brain.js";
 import { mountPip, pipState } from "./pip.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_NAME, mountFace, faceState, faceWord, faceLevel } from "./personas.js";
@@ -22,8 +22,10 @@ const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, Math.floor(s % 60))).padStart(2, "0")}`;
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 
+// the speech model is a 40-75 MB download: not by default on a phone or with data saving on
+function lightData() { return !!(navigator.connection && navigator.connection.saveData) || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); } // an iPad calls itself a Mac
 const st = {
-  resume: null, job: null, bucket: null, minutes: store.pref("minutes", 30), style: store.pref("style", "realistic"), pace: store.pref("pace", "auto"), review: store.pref("review", false), accurate: store.pref("accurate", false),
+  resume: null, job: null, bucket: null, minutes: store.pref("minutes", 30), style: store.pref("style", "realistic"), pace: store.pref("pace", "auto"), review: store.pref("review", false), accurate: store.pref("accurate", !lightData()),
   lang: store.pref("lang", null), region: store.pref("region", null), locale: store.pref("locale", null), persona: store.pref("persona", null), round: store.pref("round", "auto"), voice: "", voicePicked: false,
   micOK: false, cam: false, brain: new Brain(), localRec: false
 };
@@ -767,7 +769,7 @@ function setMode(type) {
   $("t-mode").textContent = type ? ui("speakInstead") : ui("typeInstead");
   $("t-mode").hidden = type && !(canListen && st.micOK);
   hideCue();
-  if (type) { stopListening(); if (phase === "listening") { setState("idle", listenLabel()); setTimeout(() => $("t-type").focus(), 50); } }
+  if (type) { stopListening(); pauseTake(); if (phase === "listening") { setState("idle", listenLabel()); setTimeout(() => $("t-type").focus(), 50); } }
   else if (phase === "listening") listen();
 }
 function setState(s, label) { faceState(face(), s); $("t-state").textContent = label; if (s !== "listening") faceLevel(face(), 0); }
@@ -901,7 +903,7 @@ function endTick() {
   let need = silenceNeeded(text);
   if (["clarify", "repeat", "skip", "stop", "pause", "dont_know"].includes(it)) need = Math.min(need, 1800 + CUE);
   if (quiet >= need) { hideCue(); finishAnswer(false, true); return; }
-  if (quiet >= need - CUE) { showCue(need - quiet); $("t-state").textContent = ui("gotItShort"); }
+  if (quiet >= need - CUE) { if (accurateOn()) writeEarly(text); showCue(need - quiet); $("t-state").textContent = ui("gotItShort"); }
   else { hideCue(); if ($("t-state").textContent === ui("gotItShort")) $("t-state").textContent = listenLabel(); }
 }
 // a short line while still listening (the mic pauses so it doesn't hear itself)
@@ -920,6 +922,7 @@ async function sayAside(text) {
 }
 function stopListening() { hideCue(); if (listener) { const l = listener; listener = null; l.stop(); } }
 
+let finishing = null; // an answer being written out, so ending the interview then still keeps it
 // the person's turn has ended: decide what it was and reply, always
 async function finishAnswer(skip, auto) {
   if (phase !== "listening" || answeredTurn === turnId) return;
@@ -931,7 +934,7 @@ async function finishAnswer(skip, auto) {
   if (typed) text = $("t-type").value.trim();
   else if (listener) { spokeMs = listener.spokeMs(); text = listener.text(); }
   $("t-done").disabled = true; $("t-done").classList.remove("is-prominent");
-  if (skip) { stopListening(); if (accurateOn()) takeAudio(); return handle({ intent: "skip", text: "", spokeMs, my }); }
+  if (skip) { stopListening(); pauseTake(); clearTake(); return handle({ intent: "skip", text: "", spokeMs, my }); }
   setState("thinking", auto ? ui("gotItShort") : ui("thinking"));
   // after an automatic end the mic stays open a moment: more words merge into the same answer
   if (auto && listener) {
@@ -942,17 +945,16 @@ async function finishAnswer(skip, auto) {
   }
   if (!typed && listener) { spokeMs = listener.spokeMs(); text = listener.text(); stopListening(); }
   if (!typed && accurateOn()) {
-    const audio = takeAudio();
-    if (accurateState() === "ready") {
-      setState("thinking", ui("accurateChecking"));
-      const w = cleanWhisper(await transcribe(audio));
-      if (my !== turnId || !talking) return;
-      // trusted unless it heard much less than the live words (a cut-off clip)
-      if (w && (text ? wordCount(w) >= Math.ceil(wordCount(text) * 0.6) : wordCount(w) <= 30)) { S.heardBy = (S.heardBy || 0) + 1; text = correct(w, biasTerms()); }
-    }
+    if (accurateState() === "ready") setState("thinking", ui("accurateChecking"));
+    finishing = { my, text, spokeMs };
+    const w = await answerText(text);
+    if (my !== turnId || !talking) return;
+    // trusted unless it heard much less than the live words
+    if (w && wordCount(w) >= Math.ceil(wordCount(text) * 0.6)) { S.heardBy = (S.heardBy || 0) + 1; text = correct(w, biasTerms()); $("t-said").textContent = text; }
   }
   // optional: check the words before they count
   if (st.review && text && !typed) { text = await reviewText(text); if (my !== turnId || !talking) return; }
+  finishing = null;
   setState("thinking", ui("thinking"));
   // the watchdog: a reply within 1.5 s (or the AI's limit), whatever happens
   watchdogT = setTimeout(() => {
@@ -1174,9 +1176,10 @@ async function endInterview(silent) {
   $("ui-lang").disabled = false;
   endTakes();
   if (!talking) return;
-  if ((phase === "listening" || phase === "thinking") && answeredTurn !== turnId) {
-    const text = typed ? $("t-type").value.trim() : listener ? listener.text() : "";
-    if (text && intentOf(text) === "answer" && cur.kind !== "smalltalk") { S.turns.push({ who: "you", text, q: cur.q, kind: cur.kind, spokeMs: !typed && listener ? listener.spokeMs() : 0, typed }); thread.turns.push({ q: cur.q, a: text }); }
+  const unsent = finishing && finishing.my === turnId ? finishing : null; finishing = null;
+  if (unsent || ((phase === "listening" || phase === "thinking") && answeredTurn !== turnId)) {
+    const text = unsent ? unsent.text : typed ? $("t-type").value.trim() : listener ? listener.text() : "";
+    if (text && intentOf(text) === "answer" && cur.kind !== "smalltalk") { S.turns.push({ who: "you", text, q: cur.q, kind: cur.kind, spokeMs: unsent ? unsent.spokeMs : !typed && listener ? listener.spokeMs() : 0, typed }); thread.turns.push({ q: cur.q, a: text }); }
   }
   if (thread && !thread.outcome && S.threads.includes(thread)) thread.outcome = "ended";
   talking = false; turnId++; $("t-done").disabled = true; $("t-done").textContent = ui("done"); $("t-done").classList.remove("is-prominent");

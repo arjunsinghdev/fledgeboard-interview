@@ -687,7 +687,7 @@ export default {
     "tierLLM": "Am klügsten, auf dieses Gerät geladen",
     "accurateSlow": "Dieses Gerät war zu langsam, daher ist genaues Zuhören für den Rest des Interviews aus. Die Spracherkennung des Browsers wird verwendet.",
     "accurateLabel": "Genaues Zuhören (Englisch)",
-    "accurateWhy": "Ein kleines Sprachmodell läuft auf diesem Gerät und schreibt jede Antwort aus ihrer Aufnahme neu. Es wird einmal heruntergeladen (etwa 90 MB) und braucht pro Antwort etwa eine Sekunde mehr.",
+    "accurateWhy": "Ein kleines Sprachmodell läuft auf diesem Gerät und schreibt jede Antwort aus ihrer Aufnahme neu. Es wird einmal heruntergeladen (meist bis zu 75 MB) und braucht pro Antwort ein paar Sekunden mehr.",
     "accurateLoading": "Sprachmodell wird vorbereitet … {n} %",
     "accurateReady": "Genaues Zuhören ist bereit. Jede Antwort wird auf diesem Gerät neu geschrieben.",
     "accurateFailed": "Das Sprachmodell konnte hier nicht geladen werden, daher wird die Spracherkennung des Browsers verwendet.",

@@ -544,7 +544,7 @@ export default {
     "tierLLM": "O mais inteligente, baixado neste dispositivo",
     "accurateSlow": "Este dispositivo demorou demais, então a escuta precisa fica desligada pelo resto da entrevista. A escuta do próprio navegador é usada.",
     "accurateLabel": "Escuta precisa (inglês)",
-    "accurateWhy": "Um pequeno modelo de voz roda neste dispositivo e reescreve cada resposta a partir do áudio. Ele é baixado uma vez (cerca de 90 MB) e acrescenta cerca de um segundo por resposta.",
+    "accurateWhy": "Um pequeno modelo de voz roda neste dispositivo e reescreve cada resposta a partir do áudio. Ele é baixado uma vez (normalmente até 75 MB) e acrescenta alguns segundos por resposta.",
     "accurateLoading": "Preparando o modelo de voz… {n}%",
     "accurateReady": "A escuta precisa está pronta. Cada resposta é reescrita neste dispositivo.",
     "accurateFailed": "O modelo de voz não carregou aqui, então a escuta do próprio navegador é usada.",

@@ -169,8 +169,6 @@ const EDU_FIXES = [
   [/\b(?:see|c|si|sea)[ .-]?(?:g|gee|ji)[ .-]?p[ .-]?a\b/gi, "CGPA"], [/\b(?:see|c|si|sea) ?gpa\b/gi, "CGPA"],
   [/(?<![\p{L}'’])(?:b|bee) (?:s ?c|sc)\b/giu, "B.Sc"], [/(?<![\p{L}'’])(?:m|em) (?:s ?c|sc)\b/giu, "M.Sc"], [/(?<![\p{L}'’])(?:b|bee) c a\b/giu, "BCA"], [/(?<![\p{L}'’])(?:m|em) c a\b/giu, "MCA"]
 ];
-// hints for recognition: the degree names long enough not to capture everyday words
-export const EDU_HINTS = ["B.Tech", "M.Tech", "CGPA", "internship", "fresher"];
 export const EDU_TERMS = ["B.Tech", "M.Tech", "BCA", "MCA", "B.Sc", "M.Sc", "MBA", "CGPA", "GPA", "IIT", "NIT", "internship", "fresher"];
 export function eduFix(t) {
   if (!t || t.trim().split(/\s+/).length < 3 || !EDU.test(t)) return t;
@@ -196,6 +194,9 @@ function lev(a, b) {
   for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
   return d[a.length][b.length];
 }
+// "managed" and "manager", "report" and "reports": a word's other forms are words of their own
+const stem = (s) => s.replace(/(ings?|ers?|ed|es|s|ments?|d|r)$/, "").replace(/e$/, "");
+const sameWord = (a, b) => stem(a) === stem(b);
 // fixes a final piece of text: the dictionary, then the person's own terms
 // (project names, company, skills) when one to three heard words come close
 export function correct(text, terms = []) {
@@ -217,21 +218,22 @@ export function correct(text, terms = []) {
       if (sq.length < 4) continue;
       for (const [term, tsq] of own) {
         if (sq === tsq && raw !== term && (k > 1 || raw.toLowerCase() === term.toLowerCase())) { out.push(raw.match(/^\W*/)[0] + term + raw.match(/\W*$/)[0]); i = idx[idx.length - 1]; done = true; break; }
-        if (sq !== tsq && tsq.length >= 6 && idx.every((j) => squash(w[j]).length >= 3) && lev(sq, tsq) <= (tsq.length >= 9 ? 2 : 1) && sq[0] === tsq[0]) { out.push(term + raw.match(/\W*$/)[0]); i = idx[idx.length - 1]; done = true; break; }
+        if (sq !== tsq && tsq.length >= 7 && idx.every((j) => squash(w[j]).length >= 3) && lev(sq, tsq) <= (tsq.length >= 12 ? 2 : 1) && sq[0] === tsq[0] && !sameWord(sq, tsq)) { out.push(term + raw.match(/\W*$/)[0]); i = idx[idx.length - 1]; done = true; break; }
       }
     }
     if (!done) out.push(w[i]);
   }
   return out.join("");
 }
-// among the recogniser's guesses, prefer one that has a term we expect
+// among the recogniser's guesses, prefer one that has a term we expect, if it is about as sure
+// of it; many browsers give no confidence for the others, and then the first guess stands
 export function bestAlt(alts, terms = []) {
   if (!alts.length) return "";
   // a short utterance ("hello", "yes") is never swapped for an alternative that names a skill
   if ((alts[0].transcript || "").trim().split(/\s+/).length < 3) return alts[0].transcript;
   const has = (s) => terms.filter((t) => t && new RegExp("(^|\\W)" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|\\W)", "i").test(s)).length;
   let best = 0;
-  for (let i = 1; i < alts.length; i++) if (has(alts[i].transcript) > has(alts[best].transcript) && (alts[i].confidence || 0.5) >= (alts[0].confidence || 0.5) * 0.85) best = i;
+  for (let i = 1; i < alts.length; i++) if (has(alts[i].transcript) > has(alts[best].transcript) && alts[i].confidence > 0 && alts[0].confidence > 0 && alts[i].confidence >= alts[0].confidence * 0.85) best = i;
   return alts[best].transcript;
 }
 // joins text from a new recognition session to what came before, dropping
@@ -287,8 +289,12 @@ export class Listener {
   _open() {
     const r = new SR();
     r.lang = this.lang; r.continuous = true; r.interimResults = true; r.maxAlternatives = 4;
-    if (canBias()) { const ph = [...new Set(biasable(this.terms).concat(EDU_HINTS))].slice(0, 40).map((t) => { try { return new SpeechRecognitionPhrase(t, 2); } catch (e) { return null; } }).filter(Boolean); if (ph.length) { try { r.phrases = ph; } catch (e) {} } }
-    if (this.local && "processLocally" in r) { try { r.processLocally = true; } catch (e) {} }
+    const local = this.local && "processLocally" in r;
+    if (local) { try { r.processLocally = true; } catch (e) {} }
+    // Only on-device recognition takes hints. With them, Chrome's online recogniser fails with
+    // "phrases-not-supported" and hears nothing at all. The boost is light: a strong one hears
+    // the resume's skills in words that were something else.
+    if (local && !this.noHints && canBias()) { const ph = biasable(this.terms).slice(0, 40).map((t) => { try { return new SpeechRecognitionPhrase(t, 1); } catch (e) { return null; } }).filter(Boolean); if (ph.length) { try { r.phrases = ph; } catch (e) {} } }
     this.session = ""; this.interim = "";
     r.onresult = (e) => {
       // the results list is complete for this session: rebuild instead of appending
@@ -311,6 +317,7 @@ export class Listener {
     r.onerror = (e) => {
       const er = e.error;
       if (er === "no-speech" || er === "aborted") return; // onend restarts
+      if (er === "phrases-not-supported") { this.noHints = true; return; } // and goes on without hints
       if (er === "not-allowed" || er === "service-not-allowed" || er === "audio-capture") { this.on = false; this.onError(er); return; }
       if (er === "language-not-supported") {
         if (!/^en-us$/i.test(this.lang) && /^en/i.test(this.lang)) { this.lang = "en-US"; return; }
