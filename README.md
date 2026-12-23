@@ -8,8 +8,8 @@ follows up on what you actually said, and at the end shows you what to fix.
 **[fledgeboard-interview.web.app](https://fledgeboard-interview.web.app)** · part of [Fledgeboard](https://arjunsinghdev.github.io/fledgeboard/), the free job board
 
 <p align="center">
-  <img src="docs/home.png" alt="Start screen: pick your interviewers, add your resume" width="49%">
-  <img src="docs/setup.png" alt="Setup: role, round, language, interviewer and voice" width="49%">
+  <img src="docs/home.png" alt="Start screen: add your resume" width="49%">
+  <img src="docs/setup.png" alt="Setup: role, interviewer, length and microphone" width="49%">
 </p>
 <p align="center">
   <img src="docs/talk.png" alt="An interview in progress: the interviewer's question and your answer as you speak" width="49%">
@@ -33,8 +33,8 @@ follows up on what you actually said, and at the end shows you what to fix.
   and press Done.
 - **Hears you better.** Common mishearings are fixed
   ("B deck" → B.Tech, "post gress" → PostgreSQL). Its own voice is never taken for your answer. For English,
-  **accurate listening** is on by default on computers: a small Whisper model runs on your device and writes out
-  each answer again. It downloads once, usually up to 75 MB, and you can turn it off.
+  **accurate listening** is on by default on computers: a small speech model (Moonshine) runs on your device and writes out
+  each answer again. It downloads once, about 63 MB, and you can turn it off.
 - **A report you can use.** Every question with its follow-ups, pace, filler words, missing numbers,
   structure, and a better way to say your weakest answer. History stays in your browser.
 - **Private by default.** No server and no account. The optional AI runs on your device (Chrome's built-in
@@ -57,7 +57,7 @@ flowchart LR
   PL --> LOOP
   subgraph LOOP["The conversation"]
     direction TB
-    TTS["Interviewer speaks<br/>speechSynthesis, sentence by sentence"] --> L["You answer<br/>Web Speech recognition<br/>+ Whisper on device for English"]
+    TTS["Interviewer speaks<br/>speechSynthesis, sentence by sentence"] --> L["You answer<br/>Web Speech recognition<br/>+ Moonshine on device for English"]
     L --> C["convo.js<br/>what the reply means:<br/>answer · clarify · repeat · don't know"]
     C --> BR{"brain.js"}
     BR -->|"1"| RU["Rules"]
@@ -97,7 +97,7 @@ sequenceDiagram
 |---|---|
 | `js/app.js` | screens, setup, the interview loop, turn-taking, the report |
 | `js/voice.js` | speech out (voice ranking, gender, sentence by sentence) and in (recognition, hints, corrections, echo filter) |
-| `js/accurate.js`, `js/whisper-worker.js` | accurate listening: Whisper base with WebGPU, Whisper tiny without |
+| `js/accurate.js`, `js/speech-worker.js` | accurate listening: Moonshine base on WebAssembly |
 | `js/convo.js` | intents, follow-ups that quote you, when to move on, the "nothing invented" check |
 | `js/planner.js` | rounds, question pools, job and bucket questions |
 | `js/projects.js`, `js/resume.js` | resume reading (PDF, DOCX, text) and projects from headings only |

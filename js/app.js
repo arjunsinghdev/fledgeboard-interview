@@ -22,7 +22,7 @@ const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, Math.floor(s % 60))).padStart(2, "0")}`;
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 
-// the speech model is a 40-75 MB download: not by default on a phone or with data saving on
+// the speech model is a 63 MB download: not by default on a phone or with data saving on
 function lightData() { return !!(navigator.connection && navigator.connection.saveData) || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); } // an iPad calls itself a Mac
 const st = {
   resume: null, job: null, bucket: null, minutes: store.pref("minutes", 30), style: store.pref("style", "realistic"), pace: store.pref("pace", "auto"), review: store.pref("review", false), accurate: store.pref("accurate", !lightData()),
@@ -127,15 +127,16 @@ function homeErr(m) { const e = $("home-err"); e.textContent = m; e.hidden = !m;
 async function useFile(f) {
   homeErr("");
   drop.classList.add("is-busy");
-  $("hero-bubble").textContent = ui("readingNow");
+  $("hero-bubble").hidden = false; $("hero-bubble").textContent = ui("readingNow");
   pipState($("pip-hero"), "thinking");
   try {
     const R = parse(await readFile(f));
     if (R.text.length < 120) throw new Error("hardly any text could be read. If it's a scanned PDF, try the Word file or paste the text");
+    $("hero-bubble").hidden = true;
     setResume(R, f.name);
   } catch (err) {
     homeErr(ui("cantRead", { x: err.message }));
-    $("hero-bubble").textContent = ui("couldntReadOne");
+    $("hero-bubble").hidden = false; $("hero-bubble").textContent = ui("couldntReadOne");
   } finally { drop.classList.remove("is-busy"); pipState($("pip-hero"), "idle"); }
 }
 function setResume(R, name, projects) {
@@ -328,7 +329,7 @@ function drawPersonas() {
   for (const p of SETS[st.region].map((id) => PERSONAS[id])) {
     const b = el("button", "persona"); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = p.id;
     const f = el("span", "face face--mini"); mountFace(f, p.id);
-    const t = el("span", "persona__t"); t.append(el("b", null, p.name), el("span", "muted", pText(p, "role", st.lang)), el("span", "persona__blurb", pText(p, "blurb", st.lang)));
+    const t = el("span", "persona__t"); t.append(el("b", null, p.name), el("span", "muted", pText(p, "role", st.lang)));
     b.append(f, t); box.appendChild(b);
   }
   return seg("personas", st.persona, (v) => { st.persona = v; store.setPref("persona", v); st.voicePicked = false; paintPersona(); fillVoices(); drawPlan(); });
@@ -337,6 +338,7 @@ function paintPersona() {
   const p = persona();
   mountFace($("face-setup"), p.id);
   $("who-name").textContent = p.name; $("who-role").textContent = pText(p, "role", st.lang);
+  $("who-blurb").textContent = pText(p, "blurb", st.lang);
 }
 function setPace(v) {
   st.pace = v === "own" ? "own" : "auto"; store.setPref("pace", st.pace);
@@ -358,17 +360,7 @@ function fillRounds() {
   for (const k of ROUNDS) { if (INDIA_ROUNDS.has(k) && st.region !== "india" && st.round !== k) continue; const o = el("option", null, ui("round_" + k)); o.value = k; rs.appendChild(o); }
   rs.value = [...rs.options].some((o) => o.value === st.round) ? st.round : "auto";
 }
-// the language: the setup picker and the header menu are one choice
-function drawLangs() {
-  const g = $("lang");
-  if (g.querySelector("button")) return;
-  for (const [k, v] of Object.entries(LANGS)) {
-    const b = el("button", null, v.label); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = k;
-    b.lang = k === "hinglish" ? "en-IN" : k; if (k === "hinglish") b.title = ui("langHintHinglish");
-    g.appendChild(b);
-  }
-  seg("lang", st.lang, (v) => setLang(v, true));
-}
+// the language, from the header menu
 function setLang(v, manual) {
   if (!LANGS[v]) return;
   if (talking) { $("ui-lang").value = st.lang; return; }
@@ -381,9 +373,8 @@ function setLang(v, manual) {
   applyUI(v);
   $("ui-lang").value = v;
   drawSets();
-  $("lang").querySelectorAll("button").forEach((b) => { const on = b.dataset.v === v; b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; });
   st.voicePicked = false;
-  if (setupReady) { fillRoles(); fillRounds(); drawSets(); drawPersonas(); paintPersona(); fillVoices(); drawPlan(); recOptions(); setPace(st.pace); tiers(); }
+  if (setupReady) { fillRoles(); fillRounds(); drawSets(); drawPersonas(); paintPersona(); fillVoices(); drawPlan(); recOptions(); setPace(st.pace); tiers(); if (!canListen) $("mic-t").textContent = ui("noSTT"); }
   redraw();
 }
 function setRegion(r, manual) {
@@ -394,9 +385,9 @@ function setRegion(r, manual) {
   if (manual && setupReady) { fillRounds(); drawSets(); drawPersonas(); paintPersona(); fillVoices(); drawPlan(); recOptions(); }
   else drawSets();
 }
-// the interviewer set, in setup and on the start screen
+// the interviewer set, in setup
 function drawSets() {
-  for (const id of ["sets", "home-sets"]) {
+  for (const id of ["sets"]) {
     const old = $(id); if (!old) continue;
     const g = old.cloneNode(false); old.replaceWith(g);
     for (const k of ["india", "intl"]) { const b = el("button", null, ui(k === "india" ? "setIndia" : "setIntl")); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = k; g.appendChild(b); }
@@ -405,19 +396,19 @@ function drawSets() {
   }
 }
 async function drawSetup() {
+  resetSlow(); // a new interview tries accurate listening again
   $("setup-back").onclick = () => (location.hash = st.resume ? "#/check" : "#/");
   if (!setupReady) {
     setupReady = true;
     fillRoles(); fillRounds();
     $("round").addEventListener("change", () => { st.round = $("round").value; store.setPref("round", st.round); drawPlan(); });
     drawSets(); drawPersonas(); paintPersona();
-    drawLangs();
     seg("len", st.minutes, (v) => { st.minutes = +v; store.setPref("minutes", st.minutes); drawPlan(); });
     seg("style", st.style, (v) => { st.style = v; store.setPref("style", v); drawPlan(); });
     setPaceSeg = seg("pace", st.pace, (v) => { setPace(v); drawPlan(); });
     setPace(st.pace);
     $("review").checked = st.review;
-    $("review").addEventListener("change", () => { st.review = $("review").checked; store.setPref("review", st.review); });
+    $("review").addEventListener("change", () => { st.review = $("review").checked; store.setPref("review", st.review); drawPlan(); });
     $("role").addEventListener("change", drawPlan);
     $("company").addEventListener("change", drawPlan);
     await loadVoices();
@@ -465,23 +456,30 @@ function fillVoices() {
   if (!st.voicePicked || !vs.some((v) => v.name === st.voice)) st.voice = vs[0] ? vs[0].name : "";
   sel.value = st.voice;
   const hintEl = $("voice-hint");
-  if (!vs.length && canSpeak) { hintEl.textContent = ui("noVoiceLang", { x: LANGS[st.lang].label }); hintEl.hidden = false; }
+  if (!vs.length && canSpeak) { hintEl.textContent = ui("noVoiceLang", { x: LANGS[st.lang].label }); hintEl.hidden = false; $("more").open = true; }
   else if (wantEdge(allVoices(), tts) && !isEdge()) { hintEl.textContent = ui("voiceHintEdge", { x: LANGS[st.lang].label }); hintEl.hidden = false; }
   else hintEl.hidden = true;
   $("voice-test").disabled = !vs.length;
 }
 // on-device speech recognition, where the browser offers it
-// accurate listening: Whisper on this device rewrites each English answer from its audio
+// accurate listening: a speech model on this device rewrites each English answer from its audio
 const accurateOn = () => st.accurate && canAccurate() && S && S.lang === "en";
+let accurateProgress = 0;
 function accurateNote() {
+  // next to the start button: worth waiting for, so it can't be tucked away
+  const side = $("acc-side"), on = st.accurate && st.lang === "en" && canListen && canAccurate() && accurateState() !== "off";
+  side.hidden = !on;
+  // the percentage is for the eye only: read out, it would talk over the form
+  side.setAttribute("aria-live", accurateState() === "loading" ? "off" : "polite");
+  const say = !on ? "" : accurateState() === "ready" ? ui("accurateReady") : accurateState() === "loading" ? ui("accurateLoading", { n: Math.round(accurateProgress * 100) }) : ui(accurateState() === "slow" ? "accurateSlow" : "accurateFailed");
+  if (side.textContent !== say) side.textContent = say;
   const t = $("acc-t"); if (!t) return;
   const s = accurateState();
   t.textContent = !st.accurate ? ui("accurateWhy") : s === "ready" ? ui("accurateReady") : s === "slow" ? ui("accurateSlow") : s === "failed" ? ui("accurateFailed") : s === "loading" ? ui("accurateLoading", { n: Math.round(accurateProgress * 100) }) : ui("accurateWhy");
 }
-let accurateProgress = 0;
 onAccurate((s, p) => { accurateProgress = p; accurateNote(); });
 async function recOptions() {
-  const box = $("rec-opts"); box.textContent = "";
+  const box = $("rec-opts"); box.textContent = ""; accurateNote();
   if (!canListen) return;
   if (st.lang === "en" && canAccurate()) {
     const lab = el("label", "check"), cb = el("input"); cb.type = "checkbox"; cb.id = "accurate"; cb.checked = st.accurate;
@@ -626,14 +624,13 @@ function drawPlan() {
   const co = $("company").value.trim() || (st.job && st.job.company) || "";
   const bk = activeBucket();
   const rnd = st.round === "auto" ? roundFor({ job: bk ? bucketJob(bk) : st.job, company: co, role, persona: persona(), region: st.region }) : st.round;
-  const ol = $("plan"); ol.textContent = "";
-  const p = persona(), np = st.resume && st.resume.projects ? st.resume.projects.length : 0;
+  const np = st.resume && st.resume.projects ? st.resume.projects.length : 0;
   const first = st.bucket ? ui(st.resume ? "planBucketCv" : "planBucket", { n: st.bucket.jobs.length, x: st.bucket.name })
     : st.job && st.resume ? ui("planJob")
     : ui("planRound", { x: ui("round_" + rnd), n: st.minutes }) + (np ? " " + (np > 1 ? ui("planProjects", { n: np }) : ui("planProject")) : st.resume ? " " + ui("planFromCv") : "") + (co && !st.job ? " " + ui("planFor", { x: co }) : "");
-  [first, ui("planCross", { name: p.name }),
-    ui("planIn", { x: LANGS[st.lang].label }) + " " + (canListen ? (st.pace === "auto" ? ui("speakNatural") : ui("speakOwn")) : ui("typeRead")),
-    ui("planReport")].forEach((t) => ol.appendChild(el("li", null, t)));
+  $("plan").textContent = first;
+  // what the closed "More options" is set to
+  $("more-now").textContent = [ui(st.region === "india" ? "setIndia" : "setIntl"), ui(st.style), ui(st.pace === "own" ? "ownShort" : "naturalShort"), st.round !== "auto" && ui("round_" + st.round), st.review && ui("reviewEach").trim()].filter(Boolean).join(" · ");
   // what this interview will cover
   const cov = $("cover");
   cov.hidden = !bk;

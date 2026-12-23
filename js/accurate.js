@@ -1,5 +1,5 @@
 // Accurate listening (English): while the browser's recogniser shows words live,
-// the answer's audio is kept, and when the answer ends a small Whisper model, run on this
+// the answer's audio is kept, and when the answer ends a small speech model (Moonshine), run on this
 // device in a worker, writes it out again. If it isn't ready or takes too long, the live
 // words stand. Nothing leaves the device but the one-time model download.
 let worker = null, state = "off", progress = 0, seq = 0;
@@ -16,7 +16,7 @@ export function onAccurate(f) { listeners.add(f); return () => listeners.delete(
 export function prepareAccurate() {
   if (!canAccurate() || worker) return;
   state = "loading"; progress = 0; emit();
-  try { worker = window.__fakeWhisper ? window.__fakeWhisper() : new Worker(new URL("./whisper-worker.js", import.meta.url), { type: "module" }); }
+  try { worker = window.__fakeWhisper ? window.__fakeWhisper() : new Worker(new URL("./speech-worker.js", import.meta.url), { type: "module" }); }
   catch (e) { state = "failed"; emit(); return; }
   worker.onmessage = (e) => {
     const m = e.data || {};
@@ -42,9 +42,9 @@ function drop(job) {
   worker.postMessage({ type: "drop", id: job.id });
 }
 
-// Whisper sometimes gets stuck on a word or two: "the the the the the the"
+// a speech model sometimes gets stuck on a word or two: "the the the the the the"
 export const looped = (t) => /(?:^|\s)(\S+(?:\s\S+){0,2})(?:\s\1){4,}(?=\s|$)/i.test(t);
-// what Whisper writes for silence or noise
+// what speech models write for silence or noise
 export function cleanWhisper(t) {
   t = String(t || "").replace(/\[[^\]]*\]|\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
   if (!/[\p{L}\d]/u.test(t)) return "";
@@ -54,9 +54,9 @@ export function cleanWhisper(t) {
 }
 
 // ---------- the answer's audio, at 16 kHz ----------
-// Whisper reads at most 30 s at a time. A long answer is cut at a pause and each piece is
+// The model is best and quickest on short pieces. A long answer is cut at a pause and each piece is
 // written out while the person is still talking, so nothing is lost and little is left at the end.
-const RATE = 16000, FRAME = 4096, PIECE = RATE * 18, PIECE_MAX = RATE * 28, MIN = RATE * 0.4;
+const RATE = 16000, FRAME = 4096, PIECE = RATE * 8, PIECE_MAX = RATE * 20, MIN = RATE * 0.4;
 let actx = null, node = null, src = null, on = false, strikes = 0;
 let frames = [], levels = [], size = 0, parts = [], early = null, floor = 1;
 // speech, against the room's own noise. Capped, so someone who talks from the first moment, or
