@@ -5,7 +5,9 @@ import { LOCALES, LANGS } from "./lang.js";
 export const UI_EN = {
   "skip": "Skip to content",
   "navHistory": "History",
-  "navJobs": "Find jobs",
+  "hopJobs": "Jobs",
+  "hopResume": "Resume",
+  "hopInterview": "Interview",
   "eyebrow": "Free · no account · in your language",
   "lede": "A practice interviewer asks about your projects and the job, cross-questions what you say like a real one, and then shows you exactly what to fix.",
   "bubble": "Hi, I'm Pip. Drop your resume and pick an interviewer.",

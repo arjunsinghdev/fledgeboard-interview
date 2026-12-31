@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Fledgeboard Interview · practise interviews out loud, free</title>
   <meta name="description" content="Practise a job interview out loud, in your language. An interviewer who cross-questions your resume, projects and the job, then shows you what to fix. Free, no account, runs in your browser.">
-  <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f8f4ed" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#131110" media="(prefers-color-scheme: dark)">
   <meta property="og:title" content="Fledgeboard Interview: practise interviews out loud, free">
   <meta property="og:description" content="Cross-questions on your projects and the job, in your language. No account. Runs in your browser.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/app.css?v=9">
+  <link rel="stylesheet" href="css/app.css?v=10">
   <script>try { var t = localStorage.getItem("fbi_theme"); if (t) document.documentElement.dataset.theme = JSON.parse(t); } catch (e) {}</script>
 </head>
 <body>
@@ -20,12 +20,16 @@
       <span class="brand__mark" aria-hidden="true"></span>
       <span>fledgeboard <b>interview</b></span>
     </a>
-    <nav class="top__nav" aria-label="Main" data-i-al="alMain">
-      <label class="langmenu"><span class="sr" data-i="language">Language</span><select id="ui-lang" aria-label="Language" data-i-al="alLanguage"></select></label>
-      <a href="#/history" class="navlink" id="nav-history" data-i="navHistory">History</a>
-      <a href="https://arjunsinghdev.github.io/fledgeboard/" class="navlink navlink--wide" data-i="navJobs">Find jobs</a>
-      <button class="iconbtn" id="theme" type="button" aria-label="Switch light or dark theme" data-i-al="alTheme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+    <nav class="hop" aria-label="Fledgeboard">
+      <a href="https://arjunsinghdev.github.io/fledgeboard/" data-i="hopJobs">Jobs</a>
+      <a href="https://arjunsinghdev.github.io/fledgeboard/resume/" data-i="hopResume">Resume</a>
+      <a href="#/" class="is-here" aria-current="page" data-i="hopInterview">Interview</a>
     </nav>
+    <div class="top__nav" role="group" aria-label="Main" data-i-al="alMain">
+      <label class="langmenu"><span class="sr" data-i="language">Language</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.500"/><path d="M3.500 12h17M12 3.500c2.500 2.400 3.700 5.200 3.700 8.500s-1.200 6.100-3.700 8.500c-2.500-2.400-3.700-5.200-3.700-8.500s1.200-6.100 3.700-8.500Z"/></svg><select id="ui-lang" aria-label="Language" data-i-al="alLanguage"></select></label>
+      <a href="#/history" class="navlink" id="nav-history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/></svg><span data-i="navHistory">History</span></a>
+      <button class="iconbtn" id="theme" type="button" aria-label="Switch light or dark theme" data-i-al="alTheme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+    </div>
   </header>
 
   <main id="main" tabindex="-1">
@@ -33,12 +37,13 @@
     <section class="view" id="v-home" data-view="home">
       <div class="hero">
         <div class="hero__copy">
-          <p class="eyebrow"><span class="dot"></span> <span data-i="eyebrow">Free · no account · in your language</span></p>
           <h1><span data-i="heroA">Practise your next interview</span> <em data-i="heroB">out loud.</em></h1>
           <p class="lede" data-i="lede">A practice interviewer asks about your projects and the job, cross-questions what you say like a real one, and then shows you exactly what to fix.</p>
+          <p class="hero__free" data-i="eyebrow">Free · no account · in your language</p>
+          <div class="last" id="last" hidden></div>
         </div>
+        <div class="hero__do">
         <div class="hero__pip"><div class="pip pip--hero" id="pip-hero" data-state="idle"></div><div class="bubble" id="hero-bubble" role="status" hidden></div></div>
-      </div>
 
       <div class="card fbcard" id="fb-card" hidden>
         <p class="fbcard__h" data-i="fbFrom">From Fledgeboard <span class="muted" id="fb-job"></span></p>
@@ -76,8 +81,8 @@
         </div>
         <p class="err" id="home-err" role="alert" hidden></p>
       </div>
-
-      <div class="last" id="last" hidden></div>
+        </div>
+      </div>
 
       <div class="how">
         <div class="how__step"><span class="n">1</span><b data-i="step1h" data-i="yourResume">Your resume</b><p data-i="step1p">Your projects, their stack and numbers are read, and you can fix anything misread.</p></div>
