@@ -143,22 +143,48 @@ function speakBrowser(text, { voiceName, gender = "", lang = "en", locale = "", 
 export function cancelSpeech() { natural++; stopNatural(); if (naturalEnd) naturalEnd(); if (stopSpeak) stopSpeak(); else if (canSpeak) speechSynthesis.cancel(); }
 
 // ---------- microphone level ----------
-let stream = null, ctx = null, analyser = null, raf = 0;
-export async function openMic() {
-  if (stream) return stream;
-  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-  return stream;
+let stream = null, ctx = null, opened = 0;
+const meters = new Set(); // the level loops running now
+const gone = [];
+// told when the microphone in use disappears (earbuds switched off, a cable pulled out)
+export function onMicGone(f) { gone.push(f); }
+const liveTrack = (s) => s && s.getAudioTracks().find((t) => t.readyState === "live");
+// id: the microphone the person picked, or "" for the browser's default.
+// Gives nothing when another openMic() or a closeMic() came before it was ready.
+export async function openMic(id = "") {
+  if (liveTrack(stream)) return stream;
+  const my = ++opened;
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+  let s;
+  try { s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio }); }
+  catch (e) { if (!id || e.name === "NotAllowedError") throw e; s = await navigator.mediaDevices.getUserMedia({ audio }); } // the picked one isn't connected
+  if (my !== opened) { s.getTracks().forEach((t) => t.stop()); return null; }
+  stream = s;
+  s.getAudioTracks()[0].addEventListener("ended", () => { if (stream !== s) return; stream = null; gone.forEach((f) => { try { f(); } catch (e) {} }); });
+  return s;
 }
 export const micStream = () => stream;
+export const micTrack = () => liveTrack(stream) || null;
+// the microphones to choose from (named only once the browser has allowed one), and the one in use
+export async function listMics() {
+  try {
+    const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput" && d.label && d.deviceId !== "communications");
+    const t = micTrack(), inUse = t && t.getSettings().deviceId;
+    // "Default - Microphone Array" is the same device as "Microphone Array": keep the plain name
+    const def = all.find((d) => d.deviceId === "default"), real = all.filter((d) => d.deviceId !== "default");
+    const now = inUse === "default" && def ? real.find((d) => d.groupId === def.groupId && def.label.endsWith(d.label)) || def : all.find((d) => d.deviceId === inUse);
+    return { list: real.length ? real : all, now: now ? now.deviceId : "" };
+  } catch (e) { return { list: [], now: "" }; }
+}
 export function micLevel(onLevel) {
   if (!stream) return () => {};
   ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
   if (ctx.state === "suspended") ctx.resume();
   const src = ctx.createMediaStreamSource(stream);
-  analyser = ctx.createAnalyser(); analyser.fftSize = 512;
+  const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
   src.connect(analyser);
   const buf = new Uint8Array(analyser.fftSize);
-  let smooth = 0;
+  let smooth = 0, raf = 0;
   const tick = () => {
     analyser.getByteTimeDomainData(buf);
     let sum = 0; for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
@@ -167,10 +193,13 @@ export function micLevel(onLevel) {
     raf = requestAnimationFrame(tick);
   };
   tick();
-  return () => { cancelAnimationFrame(raf); try { src.disconnect(); } catch (e) {} onLevel(0); };
+  const stop = () => { cancelAnimationFrame(raf); meters.delete(stop); try { src.disconnect(); } catch (e) {} onLevel(0); };
+  meters.add(stop);
+  return stop;
 }
 export function closeMic() {
-  cancelAnimationFrame(raf);
+  opened++;
+  meters.forEach((stop) => stop());
   if (stream) stream.getTracks().forEach((t) => t.stop());
   stream = null;
   if (ctx) { ctx.close().catch(() => {}); ctx = null; }
@@ -290,7 +319,8 @@ export const canBias = () => !!(SR && "phrases" in SR.prototype && window.Speech
 // one answer's text: restarts when the browser stops on its own (about every
 // minute in Chrome, or after a silence or a network blip) and keeps every word
 export class Listener {
-  constructor({ lang = "en-IN", onText, onError, onState, terms = [], local = false, echo = "" }) {
+  constructor({ lang = "en-IN", onText, onError, onState, terms = [], local = false, echo = "", track = null }) {
+    this.track = track; // the microphone in use: without it the browser listens to its default one
     this.lang = lang; this.onText = onText; this.onError = onError; this.onState = onState || (() => {}); this.echo = echo;
     this.echoUntil = performance.now() + 4000; // the speakers' tail can only be heard just after the voice stops
     this.terms = terms; this.local = local;
@@ -355,7 +385,11 @@ export class Listener {
       } else this.onState("stopped");
     };
     this.rec = r;
-    try { r.start(); this.onState("listening"); }
+    try {
+      // browsers that can't take a track ignore it; one that has just ended is refused
+      if (this.track && this.track.readyState === "live") { try { r.start(this.track); } catch (e) { r.start(); } } else r.start();
+      this.onState("listening");
+    }
     catch (e) { this.fails++; if (this.fails <= 3) setTimeout(() => { if (this.on && this.rec === r) this._open(); }, 400); }
   }
   text() { return joinNoDup(this.committed, joinNoDup(this.session, this.interim)).replace(/\s+/g, " ").trim(); }
@@ -370,5 +404,7 @@ export class Listener {
     this.session = ""; this.interim = "";
     return this.committed.trim();
   }
+  // the browser's recogniser is out of it: the turn goes on, and the words come from elsewhere
+  alone() { this.rec = null; this.on = true; }
   reset() { this.committed = ""; this.session = ""; this.interim = ""; this.first = 0; this.last = 0; this.prior = 0; }
 }
