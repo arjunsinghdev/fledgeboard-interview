@@ -558,7 +558,7 @@ function startModels() { prepareAccurate(); if (st.best) canBest().then((v) => {
   t.setAttribute("role", "status"); ears.append(t, get);
   $("heard").after(play, pick, ears);
   get.addEventListener("click", () => { st.best = true; store.setPref("best", true); prepareBest(); accurateNote(); });
-  pick.addEventListener("change", async () => { st.mic = pick.value; store.setPref("mic", st.mic); closeMic(); play.hidden = true; $("heard").hidden = true; await askMic(); });
+  pick.addEventListener("change", async () => { st.mic = pick.value; store.setPref("mic", st.mic); st.micOK = false; closeMic(); play.hidden = true; $("heard").hidden = true; await askMic(); });
   if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener("devicechange", () => { if (st.micOK) fillMics(); });
 }
 // which microphone is listening, and the others: earbuds and laptops often swap without a word
@@ -570,14 +570,17 @@ async function fillMics() {
   pick.hidden = !st.micOK || !list.length; pick.disabled = list.length < 2;
 }
 // the microphone went away: carry on with another one, or by typing
+let swapping = false, micLost = false;
 onMicGone(async () => {
-  st.micOK = false;
+  st.micOK = false; swapping = true;
   if (stopMeter) { stopMeter(); stopMeter = null; }
   if (stopLevel) { stopLevel(); stopLevel = null; }
-  try { await openMic(st.mic); } catch (e) {
-    if (talking) { toast(ui("micLost"), 6000); setMode(true); } else micReset();
+  let got;
+  try { got = await openMic(st.mic); } catch (e) {
+    if (talking) { micLost = true; toast(ui("micLost"), 6000); setMode(true); } else micReset();
     return;
-  }
+  } finally { swapping = false; }
+  if (!got) return; // closed or changed meanwhile
   st.micOK = true;
   const { list, now } = await listMics(), d = list.find((x) => x.deviceId === now);
   toast(ui("micSwitched", { x: d ? d.label : ui("mic") }), 6000);
@@ -593,7 +596,7 @@ function micReset() {
 async function askMic() {
   const b = $("mic-btn");
   try {
-    await openMic(st.mic);
+    if (!(await openMic(st.mic))) return; // another microphone was picked meanwhile
     st.micOK = true;
     fillMics(); accurateNote();
     $("row-mic").classList.add("is-ok"); $("row-mic").classList.remove("is-bad");
@@ -622,7 +625,9 @@ function micHelp(err) {
 // a 5-second check: the level, the words heard, and the sound itself to play back
 async function micCheck() {
   const b = $("mic-test"), heard = $("heard"), play = $("mic-play"), own = st.lang === "en" && st.accurate && canAccurate();
-  b.disabled = true; heard.hidden = false; play.hidden = true; heard.textContent = ui("saySomething");
+  // the interview uses the same recorder, so it can't start in the middle of the test
+  const busy = (on) => { b.disabled = $("start").disabled = on; $("mic-pick").disabled = on || $("mic-pick").options.length < 2; };
+  busy(true); heard.hidden = false; play.hidden = true; heard.textContent = ui("saySomething");
   const levels = [], chunks = [];
   let rec = null;
   try { rec = new MediaRecorder(micStream()); rec.ondataavailable = (e) => e.data.size && chunks.push(e.data); rec.start(); } catch (e) { rec = null; }
@@ -634,6 +639,7 @@ async function micCheck() {
   await wait(5000);
   let text = l.stop(); stopL();
   if (rec) await new Promise((res) => { rec.onstop = res; setTimeout(res, 1000); try { rec.stop(); } catch (e) { res(); } });
+  if (!micTrack()) { if (own) endTakes(); heard.hidden = true; busy(false); return; } // unplugged during the test
   // what the interview itself would use, not the browser's guess
   if (own) { if (accurateState() === "ready") heard.textContent = ui("accurateChecking"); const w = await answerText("", 15000); resetSlow(); if (w) text = correct(w, biasTerms()); endTakes(); }
   if (chunks.length) { if (play.src) URL.revokeObjectURL(play.src); play.src = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType })); play.hidden = false; play.setAttribute("aria-label", ui("micPlay")); }
@@ -645,7 +651,7 @@ async function micCheck() {
   else if (text) verdict += " " + ui("micGood");
   if (chunks.length) verdict += " " + ui("micPlay");
   heard.textContent = verdict;
-  b.disabled = false; b.textContent = ui("testAgain");
+  busy(false); b.textContent = ui("testAgain");
 }
 // words to help recognition: project names, company, skills, the bucket's skills, common tech
 function biasTerms() {
@@ -827,8 +833,8 @@ async function begin() {
   st.brain.forget();
   if (stopMeter) { stopMeter(); stopMeter = null; }
   typed = !canListen || !st.micOK;
-  if (canListen && !st.micOK) { try { await openMic(st.mic); st.micOK = true; typed = false; } catch (e) { typed = true; } }
-  talking = true; qi = 0; asked = new Set(); turnId++; answeredTurn = -1; timeUpShown = false; stopAsked = false; noSR = false; revived = []; thinkUntil = 0;
+  if (canListen && !st.micOK) { try { st.micOK = !!(await openMic(st.mic)); typed = !st.micOK; } catch (e) { typed = true; } }
+  talking = true; qi = 0; asked = new Set(); turnId++; answeredTurn = -1; timeUpShown = false; stopAsked = false; noSR = micLost = false; revived = []; thinkUntil = 0;
   location.hash = "#/talk";
   for (const v of VIEWS) $("v-" + v).hidden = v !== "talk";
   mountFace(face(), p.id);
@@ -872,7 +878,7 @@ function setMode(type) {
   $("typebox").hidden = !type;
   $("t-said").hidden = type;
   $("t-mode").textContent = type ? ui("speakInstead") : ui("typeInstead");
-  $("t-mode").hidden = type && !(canListen && st.micOK);
+  $("t-mode").hidden = type && !(canListen && (st.micOK || micLost));
   hideCue();
   if (type) { stopListening(); pauseTake(); if (phase === "listening") { setState("idle", listenLabel()); setTimeout(() => $("t-type").focus(), 50); } }
   else if (phase === "listening") listen();
@@ -941,7 +947,7 @@ function interrupt(carryText) {
   // words said before a repeat or an aside are kept, with whatever cut in
   const prev = pendingCarry && pendingCarry.text ? pendingCarry : null;
   const text = [prev && prev.text, carryText].filter(Boolean).join(" ");
-  listen(text ? { text, ms: prev ? prev.ms : 0 } : null);
+  listen(text ? { text, ms: prev ? prev.ms : 0 } : null, !!pendingCarry && takeMs() > 600);
 }
 function countLabel(q) {
   if (q.kind === "smalltalk") return ui("warmup");
@@ -959,7 +965,7 @@ function askMain(i, pre = "") {
 function listen(carry, afterAside = false) {
   if (!talking || phase !== "listening") return;
   stopListening();
-  pendingCarry = null;
+  pendingCarry = null; shownAs = "";
   // after an aside (like the check-in) the silence clock restarts, but the check-in isn't said again
   listenAt = performance.now(); if (!afterAside) checkedIn = false;
   if (accurateOn()) { if (!carry && !afterAside) clearTake(); startTake(micStream()); }
@@ -967,6 +973,7 @@ function listen(carry, afterAside = false) {
     lang: recLang(S.lang), terms: biasTerms(), local: st.localRec, echo: lastSaid, track: micTrack(),
     onText: () => showWords(),
     onError: (err) => {
+      if (swapping) return; // listening starts again once the next microphone is open
       // the browser's recogniser is gone, but the microphone works and the model can listen alone
       if (accurateOn() && accurateState() === "ready" && micTrack()) { console.warn("[listening] the browser's recogniser stopped:", err); noSR = true; if (listener) listener.alone(); return; }
       toast(micHelp(err), 6000); setMode(true);
@@ -980,12 +987,16 @@ function listen(carry, afterAside = false) {
 
 // the words on screen: what the model heard, then in grey the browser's guess at what came since.
 // The guess is often wrong, so it never stands as the answer while the model is working.
-let shownAs = "", noSR = false;
+let shownAs = "", noSR = false, fixed = ["", ""];
+// the model's words with names put right, kept because this is asked for several times a second
+const mended = (t) => { if (fixed[0] !== t) fixed = [t, correct(t, biasTerms())]; return fixed[1]; };
+// the model's words, unless it heard much less than the browser did
+const bestWords = (live, own) => (own && wordCount(own) >= Math.ceil(wordCount(live) * 0.6) ? mended(own) : live);
 function showWords() {
   if (!listener || typed || (phase !== "listening" && phase !== "thinking")) return;
   const live = listener.text(), own = accurateOn() && accurateState() === "ready", acc = own ? heardSoFar().text : "";
   if (!live && !acc) return;
-  const sure = own ? correct(acc, biasTerms()) : live, w = live.split(/\s+/).filter(Boolean), more = own ? w.length - wordCount(acc) : 0;
+  const sure = own ? mended(acc) : live, w = live.split(/\s+/).filter(Boolean), more = own ? w.length - wordCount(acc) : 0;
   const draft = more > 0 && (!acc || performance.now() - listener.heard < 2500) ? w.slice(-more).join(" ") : "";
   if (shownAs === sure + "|" + draft) return;
   shownAs = sure + "|" + draft;
@@ -1082,14 +1093,16 @@ async function finishAnswer(skip, auto) {
   if (!typed && listener) { spokeMs = listener.spokeMs(); text = listener.text(); stopListening(); }
   if (!typed && accurateOn()) {
     if (accurateState() === "ready") setState("thinking", ui("accurateChecking"));
-    finishing = { my, text, spokeMs };
-    const ms = takeMs(), soFar = accurateState() === "ready" ? heardSoFar().text : "", w = await answerText(text);
+    const ms = takeMs(), soFar = accurateState() === "ready" ? heardSoFar().text : "";
+    finishing = { my, text: bestWords(text, soFar), spokeMs: spokeMs || ms };
+    const w = await answerText(text);
     if (my !== turnId || !talking) return;
     // trusted unless it heard much less than the live words
     const few = wordCount(text) < wordCount(w || soFar) * 0.6; // the browser missed much of it, so its timing is no guide
     if (w && wordCount(w) >= Math.ceil(wordCount(text) * 0.6)) { S.heardBy = (S.heardBy || 0) + 1; text = correct(w, biasTerms()); if (!spokeMs || few) spokeMs = ms; $("t-said").textContent = text; }
     // it couldn't finish, but what it had is better than what the browser heard
     else if (few && soFar) { text = correct(soFar, biasTerms()); spokeMs = ms; }
+    finishing.text = text; finishing.spokeMs = spokeMs;
   }
   // optional: check the words before they count
   if (st.review && text && !typed) { text = await reviewText(text); if (my !== turnId || !talking) return; }
@@ -1302,7 +1315,15 @@ $("t-repeat").addEventListener("click", () => {
     else listen(carry && carry.text ? carry : null, takeMs() > 600);
   });
 });
-$("t-mode").addEventListener("click", () => setMode(!typed));
+$("t-mode").addEventListener("click", async () => {
+  if (typed && !st.micOK) { // it was unplugged: try again
+    let got;
+    try { got = await openMic(st.mic); } catch (e) { return toast(micHelp(e && e.name === "NotFoundError" ? "audio-capture" : "not-allowed"), 6000); }
+    if (!got || !talking) return;
+    st.micOK = true; micLost = false; stopLevel = micLevel(onLevel);
+  }
+  setMode(!typed);
+});
 $("t-type").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finishAnswer(); } });
 $("t-end").addEventListener("click", () => endInterview());
 // Space or Enter on the page: interrupt the interviewer, or finish your answer
@@ -1315,12 +1336,13 @@ document.addEventListener("keydown", (e) => {
 
 async function endInterview(silent) {
   $("ui-lang").disabled = false;
+  const own = talking && !typed && accurateOn() && accurateState() === "ready" ? { text: heardSoFar().text, ms: takeMs() } : { text: "", ms: 0 };
   endTakes();
   if (!talking) return;
   const unsent = finishing && finishing.my === turnId ? finishing : null; finishing = null;
   if (unsent || ((phase === "listening" || phase === "thinking") && answeredTurn !== turnId)) {
-    const text = unsent ? unsent.text : typed ? $("t-type").value.trim() : listener ? listener.text() : "";
-    if (text && intentOf(text) === "answer" && cur.kind !== "smalltalk") { S.turns.push({ who: "you", text, q: cur.q, kind: cur.kind, spokeMs: unsent ? unsent.spokeMs : !typed && listener ? listener.spokeMs() : 0, typed }); thread.turns.push({ q: cur.q, a: text }); }
+    const text = unsent ? unsent.text : typed ? $("t-type").value.trim() : bestWords(listener ? listener.text() : "", own.text);
+    if (text && intentOf(text) === "answer" && cur.kind !== "smalltalk") { S.turns.push({ who: "you", text, q: cur.q, kind: cur.kind, spokeMs: unsent ? unsent.spokeMs : typed ? 0 : (listener && listener.spokeMs()) || own.ms, typed }); thread.turns.push({ q: cur.q, a: text }); }
   }
   if (thread && !thread.outcome && S.threads.includes(thread)) thread.outcome = "ended";
   talking = false; turnId++; $("t-done").disabled = true; $("t-done").textContent = ui("done"); $("t-done").classList.remove("is-prominent");

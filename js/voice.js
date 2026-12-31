@@ -143,18 +143,22 @@ function speakBrowser(text, { voiceName, gender = "", lang = "en", locale = "", 
 export function cancelSpeech() { natural++; stopNatural(); if (naturalEnd) naturalEnd(); if (stopSpeak) stopSpeak(); else if (canSpeak) speechSynthesis.cancel(); }
 
 // ---------- microphone level ----------
-let stream = null, ctx = null, analyser = null, raf = 0;
+let stream = null, ctx = null, opened = 0;
+const meters = new Set(); // the level loops running now
 const gone = [];
 // told when the microphone in use disappears (earbuds switched off, a cable pulled out)
 export function onMicGone(f) { gone.push(f); }
 const liveTrack = (s) => s && s.getAudioTracks().find((t) => t.readyState === "live");
-// id: the microphone the person picked, or "" for the browser's default
+// id: the microphone the person picked, or "" for the browser's default.
+// Gives nothing when another openMic() or a closeMic() came before it was ready.
 export async function openMic(id = "") {
   if (liveTrack(stream)) return stream;
+  const my = ++opened;
   const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
   let s;
   try { s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...audio, deviceId: { exact: id } } : audio }); }
   catch (e) { if (!id || e.name === "NotAllowedError") throw e; s = await navigator.mediaDevices.getUserMedia({ audio }); } // the picked one isn't connected
+  if (my !== opened) { s.getTracks().forEach((t) => t.stop()); return null; }
   stream = s;
   s.getAudioTracks()[0].addEventListener("ended", () => { if (stream !== s) return; stream = null; gone.forEach((f) => { try { f(); } catch (e) {} }); });
   return s;
@@ -177,10 +181,10 @@ export function micLevel(onLevel) {
   ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
   if (ctx.state === "suspended") ctx.resume();
   const src = ctx.createMediaStreamSource(stream);
-  analyser = ctx.createAnalyser(); analyser.fftSize = 512;
+  const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
   src.connect(analyser);
   const buf = new Uint8Array(analyser.fftSize);
-  let smooth = 0;
+  let smooth = 0, raf = 0;
   const tick = () => {
     analyser.getByteTimeDomainData(buf);
     let sum = 0; for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
@@ -189,10 +193,13 @@ export function micLevel(onLevel) {
     raf = requestAnimationFrame(tick);
   };
   tick();
-  return () => { cancelAnimationFrame(raf); try { src.disconnect(); } catch (e) {} onLevel(0); };
+  const stop = () => { cancelAnimationFrame(raf); meters.delete(stop); try { src.disconnect(); } catch (e) {} onLevel(0); };
+  meters.add(stop);
+  return stop;
 }
 export function closeMic() {
-  cancelAnimationFrame(raf);
+  opened++;
+  meters.forEach((stop) => stop());
   if (stream) stream.getTracks().forEach((t) => t.stop());
   stream = null;
   if (ctx) { ctx.close().catch(() => {}); ctx = null; }

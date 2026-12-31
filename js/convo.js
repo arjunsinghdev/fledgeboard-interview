@@ -101,7 +101,12 @@ const altFor = (t, lang) => ALT[t] || w("somethingElse", lang);
 export function actions(text) {
   const t = (text || "").replace(/\s+/g, " ");
   const out = [];
-  for (const m of t.matchAll(/\bI\s+((?:built|wrote|designed|led|set up|created|changed|fixed|decided|moved|migrated|automated|added|cut|reduced|improved|launched|shipped|implemented|optimi[sz]ed|rewrote|refactored|scaled|deployed|tested|handled|managed|started|made|used|chose|picked|introduced|replaced|split)\b[^.,;!?]{3,60})/gi)) out.push(m[1].trim().replace(/\s+(and|but|so|which|because)\b.*$/i, ""));
+  for (const m of t.matchAll(/\bI\s+((?:built|wrote|designed|led|set up|created|changed|fixed|decided|moved|migrated|automated|added|cut|reduced|improved|launched|shipped|implemented|optimi[sz]ed|rewrote|refactored|scaled|deployed|tested|handled|managed|started|made|used|chose|picked|introduced|replaced|split)\b[^.,;!?]{3,60})/gi)) {
+    // "designed and built the payment service" is about building it, and "I used to work on billing" isn't something done
+    const two = m[1].match(/^(?:set up|\S+)\s+and\s+(.+)$/i), x = two ? two[1] : m[1];
+    if (/^used to\b/i.test(x) || (two && !BASE[x.split(/\s/)[0].toLowerCase()])) continue;
+    out.push(x.trim().replace(/\s+(and|but|so|which|because)\b.*$/i, ""));
+  }
   for (const m of t.matchAll(/\bmaine\s+([^.,;!?]{4,60}?)\s+(kiya|kiye|banaya|banayi|likha|use kiya|implement kiya|set up kiya|design kiya|lead kiya|fix kiya)\b/gi)) out.push(m[1].trim() + " " + m[2]);
   for (const m of t.matchAll(/मैंने\s+([^।,.!?]{4,60}?)\s+(किया|बनाया|लिखा|बनाई|इस्तेमाल किया)/g)) out.push(m[1].trim() + " " + m[2]);
   // Spanish, Portuguese, French, German: what the person says they did, quoted back in follow-ups
@@ -113,17 +118,26 @@ export function actions(text) {
 // ---------- quoting the person back in English ----------
 // "for my college" → "for your college", "wrote it myself" → "wrote it yourself"
 const FLIP = { my: "your", our: "your", mine: "yours", ours: "yours", myself: "yourself", ourselves: "yourselves", me: "you", us: "you", i: "you", we: "you" };
-export const yours = (x) => (x || "").replace(/\b(my|our|mine|ours|myself|ourselves|me|us|i|we)\b/gi, (m) => FLIP[m.toLowerCase()]);
+// "I'm" and "I was" change the verb too; "the US" and "I/O" aren't people
+export const yours = (x) => (x || "").replace(/\bI(['’]m| am| was)\b/gi, (m, v) => "you" + (v === " was" ? " were" : v === " am" ? " are" : v[0] + "re"))
+  .replace(/(?<![\w\/])(my|our|mine|ours|myself|ourselves|me|us|i|we)\b(?!\/)/gi, (m) => (m === "US" ? m : FLIP[m.toLowerCase()]));
 // "wrote the queue" → "write the queue", for "why did you …" and "if you had to …"
 const BASE = { built: "build", wrote: "write", designed: "design", led: "lead", set: "set", created: "create", changed: "change", fixed: "fix", decided: "decide", moved: "move", migrated: "migrate", automated: "automate", added: "add", cut: "cut", reduced: "reduce", improved: "improve", launched: "launch", shipped: "ship", implemented: "implement", optimized: "optimize", optimised: "optimise", rewrote: "rewrite", refactored: "refactor", scaled: "scale", deployed: "deploy", tested: "test", handled: "handle", managed: "manage", started: "start", made: "make", used: "use", chose: "choose", picked: "pick", introduced: "introduce", replaced: "replace", split: "split" }; // every verb actions() finds
 export const baseForm = (x) => (x || "").replace(/^\S+/, (v) => BASE[v.toLowerCase()] || v);
 // the thing itself: "wrote the refund queue myself" → "the refund queue"
-export const thing = (x) => (x || "").replace(/^(set up|\S+)\s+/i, "").replace(/\s+(myself|yourself|for|with|in|to|from|that|using|on|at|by|when|after)\b.*$/i, "");
+// "" when no thing is named: "decided to use Redis", "migrated from MySQL"
+export const thing = (x) => (x || "").replace(/^(set up|\S+)\s+/i, "").replace(/^(to|from|into|for|with|in|on|at|by|how|that|it|them|this)\b.*$/i, "").replace(/\s+(myself|yourself|for|with|in|to|from|that|using|on|at|by|when|after)\b.*$/i, "");
 // "I haven't used Kubernetes, but I have used Docker" → "I have used Docker"; "" when all of it is a no
 const NEG = /\b(haven't|have not|hadn't|had not|didn't|did not|don't|do not|never|wasn't|weren't|can't|cannot)\b/i;
-export const claimed = (t) => { const m = (t || "").match(/^([^.!?]*?)[,;]?\s+but\s+(.+)$/is); if (m && NEG.test(m[1])) return m[2]; return NEG.test(((t || "").match(/^[^.,;!?]*/) || [""])[0]) ? "" : t || ""; };
+// "My manager didn't agree. I showed her the numbers" → "I showed her the numbers"
+export const claimed = (t) => {
+  const m = (t || "").match(/^([^.!?]*?)[,;]?\s+but\s+(.+)$/is);
+  if (m && NEG.test(m[1])) return m[2];
+  const first = ((t || "").match(/^[^.,;!?]*/) || [""])[0];
+  return NEG.test(first) ? claimed(t.slice(first.length).replace(/^[\s.,;!?]+(?:(?:and|so|then)\s+)?/i, "")) : t || "";
+};
 // something they did, told as a story: "I showed him the numbers"
-const STORY = /\bI\s+(?:\w+ed|built|wrote|led|made|took|told|gave|went|got|found|ran|did|said|spoke|kept|chose|set|put|held|began|taught|brought|sent|met|won|lost|left|came|saw|knew|thought|cut)\b/gi;
+const STORY = /\bI\s+(?:(?!need|indeed)\w+ed|built|wrote|led|made|took|told|gave|went|got|found|ran|did|said|spoke|kept|chose|set|put|held|began|taught|brought|sent|met|won|lost|left|came|saw|knew|thought|cut)\b/gi;
 const WE_P = /\b(we|our team|the team|humne|hamne|humari team)\b[^.,;!?]{3,50}|हमने[^।,.!?]{3,50}/i;
 
 // ---------- how good an answer is ----------
@@ -174,7 +188,7 @@ const F = {
   tradeoff: { en: ["What did you give up when you {x}?", "What was the trade-off in choosing to {b}?"], hinglish: ["\"{x}\" karte waqt kya chhodna pada?", "\"{x}\" choose karne mein trade-off kya tha?"], hi: ["\"{x}\" करते समय क्या छोड़ना पड़ा?", "\"{x}\" चुनने में क्या समझौता करना पड़ा?"] },
   again: { en: ["If you had to {b} again today, what would you change?"], hinglish: ["Agar aaj \"{x}\" dobara karna ho, toh kya badloge?"], hi: ["अगर आज \"{x}\" दोबारा करना हो, तो क्या बदलेंगे?"] },
   people: { en: ["When you {x}, how did the people around you react, and what did you learn from it?"], hinglish: ["\"{x}\" ke time logon ka reaction kya tha, aur aapne kya seekha?"], hi: ["\"{x}\" के समय लोगों की प्रतिक्रिया क्या थी, और आपने क्या सीखा?"] },
-  focus: { en: ["That's a lot of ground. In one line: what was the result of {x}?"], hinglish: ["Aapne kaafi kuch bataya. Ek line mein: \"{x}\" ka result kya tha?"], hi: ["आपने काफ़ी कुछ बताया। एक वाक्य में: \"{x}\" का नतीजा क्या था?"] },
+  focus: { en: ["That's a lot of ground. In one line: what was the result when you {x}?"], hinglish: ["Aapne kaafi kuch bataya. Ek line mein: \"{x}\" ka result kya tha?"], hi: ["आपने काफ़ी कुछ बताया। एक वाक्य में: \"{x}\" का नतीजा क्या था?"] },
   more: { en: ["You said \"{x}\". Can you say more about that? What exactly did you do?"], hinglish: ["Aapne bola \"{x}\". Thoda aur batao, exactly kya kiya?"], hi: ["आपने कहा \"{x}\"। इसके बारे में थोड़ा और बताइए, ठीक-ठीक क्या किया?"] },
   mismatch: { en: ["Your resume says {y}, and you just said {x}. Which is right?"], hinglish: ["Resume mein {y} likha hai, aur abhi aapne {x} bola. Sahi kaunsa hai?"], hi: ["रिज़्यूमे में {y} लिखा है, और अभी आपने {x} कहा। सही कौन सा है?"] },
   pointBack: { en: ["I think that was more about {x}. I was asking about {y}. Could you tell me about that?"], hinglish: ["Yeh zyada {x} ke baare mein tha. Main {y} ke baare mein pooch rahi thi. Uske baare mein batao?"], hi: ["यह ज़्यादा {x} के बारे में था। मैं {y} के बारे में पूछ रही थी। उसके बारे में बताइए?"] },
@@ -193,7 +207,7 @@ const fl = (key, lang, p, asked) => {
 };
 export const norm = (s) => (s || "").toLowerCase().replace(/[^\p{L}\p{M}\d ]+/gu, "").replace(/\s+/g, " ").trim();
 // the first words, never ending on a small word: "We measured it for two weeks and the…" stops at "weeks"
-const short = (s, n = 8) => { const w = words(s); return w.length > n ? w.slice(0, n).join(" ").replace(/(?:\s+(?:and|the|a|an|of|to|in|for|with|but|so|that|i|we|my|our|was|were|have|is|it))+$/i, "") + "…" : s.trim().replace(/[.!?]+$/, ""); };
+const short = (s, n = 8) => { const w = words(s); return w.length > n ? w.slice(0, n).join(" ").replace(/(?:\s+(?:and|the|a|an|of|to|in|for|with|but|so|that|i|we|my|our|was|were|have|is|it))+$/i, "").replace(/[\s.,;:!?]+$/, "") + "…" : s.trim().replace(/[.!?]+$/, ""); };
 
 // ---------- replies to meta-turns ----------
 const M = {
@@ -406,6 +420,8 @@ export function allowedNames({ resume, job, company, said = [] } = {}) {
 // How much silence ends an answer: more early on and after an unfinished
 // opener ("so…", "and then", "matlab…"), about 2.3 s after a full answer.
 const UNFINISHED = /(\b(and|so|but|because|like|then|or|the|a|an|of|with|for|to|which|that|when|if|um+|uh+|toh|aur|ki|ke|ka|matlab|kyunki|lekin|par|jaise|ya|phir)|\.\.\.|…|,)\s*$/i;
+// a written-out answer cut off mid-sentence still gets a full stop: "I started with the design and."
+const UNFINISHED_DOT = /\b(and|but|because|or|the|a|an|um+|uh+|if|when|which|aur|lekin|kyunki|matlab)\.\s*$/i;
 const UNFINISHED_HI = /(और|कि|तो|लेकिन|क्योंकि|मतलब|जैसे|या|फिर|का|की|के)\s*[,…]*$/;
 const THINKING = /\b(let me think|let me see|give me a (sec|second|moment|minute)|one (sec|second|moment|minute)|hold on|ek (minute|min|sec|second|pal)|sochne do|soch (raha|rahi) (hoon|hu)|ruko)\b|सोचने दो|एक मिनट|सोच रहा|सोच रही/i;
 export function silenceNeeded(text) {
@@ -417,7 +433,7 @@ export function silenceNeeded(text) {
   else if (n < 20) ms = 3600;
   else if (n < 40) ms = 2800;
   else ms = 2300;
-  if (UNFINISHED.test(t) || UNFINISHED_HI.test(t) || lxEnd("unfinished").test(t)) ms += n < 10 ? 3500 : 2500;
+  if (UNFINISHED.test(t) || UNFINISHED_DOT.test(t) || UNFINISHED_HI.test(t) || lxEnd("unfinished").test(t)) ms += n < 10 ? 3500 : 2500;
   const tail = t.split(/\s+/).slice(-8).join(" ");
   if (THINKING.test(tail) || lx("think").test(tail)) ms += 8000;
   return ms;

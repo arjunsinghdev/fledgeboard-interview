@@ -205,6 +205,7 @@ ok(rephrase(qP, "en") !== qP.q && /for example/i.test(rephrase(qP, "en")), "a re
 section("turn-taking");
 ok(silenceNeeded("yes, I have") <= 2500, "short complete answer ends fast", silenceNeeded("yes, I have"));
 ok(silenceNeeded("so") === Infinity || silenceNeeded("so…") >= 6000, "'so…' waits longer", silenceNeeded("so…"));
+ok(silenceNeeded("So I started with the design and.") >= 6000 && silenceNeeded("So I started with the design.") <= 5000, "a full stop after 'and' doesn't end the answer", silenceNeeded("So I started with the design and."));
 ok(silenceNeeded("I worked on the payments team and") >= 6000, "trailing 'and' waits longer", silenceNeeded("I worked on the payments team and"));
 ok(silenceNeeded("matlab maine socha ki") >= 6000, "Hinglish unfinished waits", silenceNeeded("matlab maine socha ki"));
 ok(silenceNeeded("मैंने यह प्रोजेक्ट बनाया और") >= 6000, "Hindi unfinished waits", silenceNeeded("मैंने यह प्रोजेक्ट बनाया और"));
@@ -549,6 +550,14 @@ section("quoting back");
   const two = (a, b) => { const th = newThread({ q: "Tell me about a time you led", kind: "behavioural" }, 0), o = { lang: "en", style: "realistic", persona: { kind: "hr" }, resume: null, asked: new Set(), timeLeft: 900, threadSecs: 5 }; const x = next(th, a, o); th.types.add(x.type); th.depth++; return next(th, b, o); };
   const dip = "I haven't used Kubernetes, but I have used Docker to run the service.";
   for (const good of ["We measured it for two weeks and the average response time dropped from 900 to 250 milliseconds, mostly because of an index I added.", "I disagreed with my mentor about using a queue. I showed him the numbers from a load test and he agreed to try it for one week."]) ok(two(dip, good).action !== "hint", "a real answer in few words is never treated as being stuck", two(dip, good));
+  for (const [said, back] of [["launched the app in the US", "launched the app in the US"], ["chose the stack I'm comfortable with", "chose the stack you're comfortable with"], ["fixed the bug I was seeing", "fixed the bug you were seeing"], ["reduced I/O wait", "reduced I/O wait"], ["helped us ship", "helped you ship"]]) ok(yours(said) === back, `"${said}" turned round`, yours(said));
+  for (const none of ["decided to use Redis", "migrated from MySQL to Postgres", "used it"]) ok(thing(none) === "", `"${none}" names no thing`, thing(none));
+  ok(actions("I designed and built the payment service")[0] === "built the payment service" && !actions("I used to work on billing").length, "two verbs, and \"used to\"", [actions("I designed and built the payment service"), actions("I used to work on billing")]);
+  // people often open with what went wrong: the story after it still gets a follow-up
+  for (const a of ["My manager didn't agree with me at first. I showed her the numbers and she changed her mind.", "We didn't have a tester on the team, so I wrote the checks before each release and the bugs went down.", "My teammate never replied to messages. I went to his desk and we agreed on one call a day.", "I didn't agree with the design. I spoke to my lead and we tried both for a week."])
+    for (const who of ["eng", "hr", "prod"]) ok(all(a, "behavioural", who).length > 0, "a follow-up after an answer that opens with a no", [who, a]);
+  const long = "I built the login page for my college. " + "Then we talked about it with the team and tried a few more things to see what people liked. ".repeat(14);
+  for (const t of all(long)) ok(!/result of (built|wrote|made)/.test(t) && !/[.!?]…/.test(t), "good grammar after a long answer", t);
   ok(two("It was fine.", "Yeah it was okay.").action === "hint", "two empty answers still get a hint", two("It was fine.", "Yeah it was okay."));
 }
 
