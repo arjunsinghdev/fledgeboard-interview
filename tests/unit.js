@@ -476,7 +476,7 @@ ok(bestAlt([{ transcript: "I wrote it in pie", confidence: 0.8 }, { transcript: 
   const fresh = () => { runs.length = 0; clearTake(); };
   fresh(); quiet(0.5); for (let i = 0; i < 10; i++) { talk(7); quiet(1); }
   let t = await answerText();
-  ok(t.split(" ").length === runs.length && runs.length >= 3 && total() > 78 && Math.max(...runs) <= 30 * 16000, "an 80 s answer is written out whole, in pieces the model can read", { t, total: total(), runs });
+  ok(t.split(" ").length === runs.length && runs.length >= 3 && total() > 70 && Math.max(...runs) <= 30 * 16000, "an 80 s answer is written out whole, in pieces the model can read", { t, total: total(), runs });
   fresh(); talk(70); t = await answerText();
   ok(total() > 69 && Math.max(...runs) <= 30 * 16000, "70 s with no pause is still kept whole", { total: total(), runs });
   fresh(); talk(4); quiet(1); writeEarly(); quiet(1); writeEarly(); t = await answerText();
@@ -512,6 +512,13 @@ ok(bestAlt([{ transcript: "I wrote it in pie", confidence: 0.8 }, { transcript: 
   fresh(); talk(2); writeLive(); talk(2); t = await answerText(); ok(t === "take2" && runs[1] > 3.5 * 16000, "words said after the last live version are kept", { t, runs });
   startTake(new AudioContext().createMediaStreamDestination().stream);
   fresh(); talk(7); writeLive(); await settle(); talk(2); quiet(0.6); ok(/^take1/.test(heardSoFar().text), "nothing disappears when a piece is cut", heardSoFar()); await settle();
+  // a long pause closes a piece, and an empty result never wipes out words that were already heard
+  fresh(); talk(3); quiet(2.2); talk(3); t = await answerText(); ok(t === "take1 take2" && Math.max(...runs) < 4.2 * 16000, "a long pause splits the answer, without the silence", { t, runs });
+  say = (n) => (n === 1 ? "the middle part" : "");
+  startTake(new AudioContext().createMediaStreamDestination().stream);
+  fresh(); talk(3); writeLive(); await settle(); talk(1); writeLive(); await settle(); ok(heardSoFar().text === "the middle part", "an empty result leaves the words on screen", heardSoFar());
+  t = await answerText(); ok(t === "the middle part", "and in the answer", t); say = (n) => `take${n}`;
+  startTake(new AudioContext().createMediaStreamDestination().stream);
   pauseTake(); fresh(); talk(3); writeLive(); ok(!runs.length, "nothing is written while the interviewer talks", runs); clearTake();
   slow = true;
   fresh(); talk(3); ok((await answerText("", 30)) === "" && accurateState() === "ready", "one slow answer doesn't turn accurate listening off");

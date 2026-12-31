@@ -1085,10 +1085,10 @@ async function finishAnswer(skip, auto) {
   setState("thinking", auto ? ui("gotItShort") : ui("thinking"));
   // after an automatic end the mic stays open a moment: more words merge into the same answer
   if (auto && listener) {
-    const base = wordCount(text);
+    const base = wordCount(text), at = performance.now();
     await wait(450);
     if (my !== turnId || !talking) return;
-    if (listener && wordCount(listener.text()) > base) return resumeSame();
+    if (listener && (wordCount(listener.text()) > base || (accurateOn() && accurateState() === "ready" && talkedAt() > at))) return resumeSame();
   }
   if (!typed && listener) { spokeMs = listener.spokeMs(); text = listener.text(); stopListening(); }
   if (!typed && accurateOn()) {

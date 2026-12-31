@@ -97,7 +97,15 @@ const loud = (v) => v > Math.min(0.02, Math.max(0.01, floor * 3));
 const faint = (v) => v > Math.min(0.02, Math.max(0.0025, floor * 1.8));
 // someone talking, softly too. Not capped, so steady noise, however loud, stops counting.
 const voiced = (v) => v > Math.max(0.0025, floor * 2.5);
-const joined = () => { const out = new Float32Array(size); let o = 0; for (const c of frames) { out.set(c, o); o += c.length; } return out; };
+// the piece so far, with at most half a second of quiet at each end: the models do worse with more
+const joined = () => {
+  let a = 0, b = frames.length;
+  while (b > 2 && !levels.slice(b - 2, b).some(faint)) b--;
+  while (b - a > 2 && !levels.slice(a, a + 2).some(faint)) a++;
+  const keep = frames.slice(a, b), out = new Float32Array(keep.reduce((n, c) => n + c.length, 0)); let o = 0; for (const c of keep) { out.set(c, o); o += c.length; } return out;
+};
+// a pause of about 1.8 s after something was said: a good place to cut, and better than leaving it inside
+const PAUSE = 7, lull = () => levels.length > PAUSE && !levels.slice(-PAUSE).some(voiced) && levels.some(voiced);
 // takes one frame of audio; exported for the tests
 export function pushFrame(d) {
   let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
@@ -105,7 +113,7 @@ export function pushFrame(d) {
   floor = v < floor ? v : floor + (v - floor) * 0.01;
   frames.push(d); levels.push(v); size += d.length; done += d.length;
   if (voiced(v)) { loudAt = performance.now(); spoke = [spoke[1] ? spoke[0] : done - d.length, done]; }
-  if (size >= PIECE_MAX || (size >= PIECE && !loud(v) && !loud(levels[levels.length - 2]))) cut();
+  if (size >= PIECE_MAX || (size >= PIECE && !loud(v) && !loud(levels[levels.length - 2])) || (size >= RATE * 2 && lull())) cut(early ? early.words : "");
 }
 function cut(words) {
   if (size >= MIN && levels.some(faint)) {
@@ -139,8 +147,8 @@ export function writeEarly(words = "") {
 // whether the person is still talking, when the browser's recogniser lags or hears nothing.
 export function heardSoFar() {
   const jobs = [...parts, early && early.job].filter(Boolean);
-  // a piece still being written shows its last words meanwhile, so nothing on screen disappears
-  const text = jobs.map((j) => j.done ? j.got : j === (early && early.job) ? guess : j.guess || "").filter(Boolean).join(" ");
+  // a piece still being written, or that came back empty, shows its last words, so nothing on screen disappears
+  const text = jobs.map((j) => j.got || (j === (early && early.job) ? guess : j.guess) || "").filter(Boolean).join(" ");
   return { text, at: jobs.reduce((m, j) => (j.got ? Math.max(m, j.at) : m), 0) };
 }
 export const talkedAt = () => loudAt;
@@ -167,8 +175,9 @@ export async function answerText(words = "", ms = 12000) {
   }
   strikes = 0;
   // a cough at the end is a piece with no words, and is left out; a piece that failed or got stuck would leave a hole
-  if (got.some((x) => x == null || looped(x))) return "";
-  return got.map(cleanWhisper).filter(Boolean).join(" ");
+  // unless some of its words had been written already: those stand
+  const text = got.map((x, i) => cleanWhisper(x) || mine[i].guess || (x == null || looped(x) ? null : ""));
+  return text.includes(null) ? "" : text.filter(Boolean).join(" ");
 }
 // Reads the microphone on the audio thread, so a busy page never loses sound.
 const TAP = `registerProcessor("tap", class extends AudioWorkletProcessor {
