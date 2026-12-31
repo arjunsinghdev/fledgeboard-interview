@@ -9,6 +9,8 @@ import { Brain } from "../js/brain.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_INTRO } from "../js/personas.js";
 import { cleanWhisper, looped, prepareAccurate, pushFrame, writeEarly, answerText, heardSoFar, takeMs, clearTake, accurateState, resetSlow } from "../js/accurate.js";
 import { guessLocale, UI_EN } from "../js/ui.js";
+import { NATURAL, naturalFor, naturalKey, naturalOf, naturalState, prepareNatural, primeNatural, leadFor } from "../js/natural.js";
+import { speak, cancelSpeech, isSpeaking } from "../js/voice.js";
 import { LANGS, LOCALES, speechLang, inLang, TABLES, nodes, setLexLang } from "../js/lang.js";
 import { roundFor } from "../js/planner.js";
 import { profile, match, summary, questions as bucketQs } from "../js/buckets.js";
@@ -290,13 +292,13 @@ const G = (l, tz) => guessLocale(l, tz);
 const want = [
   [["en-US", "en"], "America/New_York", "en", "intl", "en-US"],
   [["en-GB", "en"], "Europe/London", "en", "intl", "en-GB"],
-  [["en-IN", "en"], "Asia/Kolkata", "en", "india", "en-IN"],
-  [["en-US"], "Asia/Kolkata", "en", "india", "en-IN"],
-  [["hi-IN", "hi", "en"], "Asia/Kolkata", "en", "india", "en-IN"],
-  [["de-DE", "de", "en"], "Europe/Berlin", "de", "intl", "de-DE"],
-  [["fr-FR", "fr"], "Europe/Paris", "fr", "intl", "fr-FR"],
-  [["es-MX", "es"], "America/Mexico_City", "es", "intl", "es-MX"],
-  [["pt-BR", "pt"], "America/Sao_Paulo", "pt", "intl", "pt-BR"],
+  [["en-IN", "en"], "Asia/Kolkata", "en", "intl", "en-IN"],
+  [["en-US"], "Asia/Kolkata", "en", "intl", "en-IN"],
+  [["hi-IN", "hi", "en"], "Asia/Kolkata", "en", "intl", "en-IN"],
+  [["de-DE", "de", "en"], "Europe/Berlin", "en", "intl", "de-DE"],
+  [["fr-FR", "fr"], "Europe/Paris", "en", "intl", "fr-FR"],
+  [["es-MX", "es"], "America/Mexico_City", "en", "intl", "es-MX"],
+  [["pt-BR", "pt"], "America/Sao_Paulo", "en", "intl", "pt-BR"],
   [["ja-JP", "ja"], "Asia/Tokyo", "en", "intl", "en-US"],
   [["ja-JP", "en-US"], "Asia/Tokyo", "en", "intl", "en-US"]
 ];
@@ -306,6 +308,57 @@ for (const [l, tz, lang, region, locale] of want) {
 }
 ok(speechLang("en", "rec", "en-IN") === "en-IN" && speechLang("en", "tts", "en-GB") === "en-GB" && speechLang("en", "rec", "ja-JP") === "en-US", "English accent follows the visitor", [speechLang("en", "rec", "en-IN"), speechLang("en", "tts", "en-GB")]);
 ok(speechLang("es", "rec", "es-MX") === "es-MX" && speechLang("es", "rec", "es-ES") === "es-ES" && speechLang("pt", "rec") === "pt-BR" && speechLang("fr", "tts") === "fr-FR" && speechLang("de", "rec") === "de-DE", "speech languages for es/pt/fr/de");
+// the natural voice: each interviewer has their own, of their gender; a line that can't be said falls back
+{
+  const own = Object.values(PERSONAS).map((p) => naturalFor(p)[0]);
+  ok(own.every((v, i) => v && v.gender === Object.values(PERSONAS)[i].gender) && new Set(own.map((v) => v.id)).size === own.length, "every interviewer has a natural voice of their own", own.map((v) => v && v.name));
+  ok(naturalOf(naturalKey(NATURAL[0])) === NATURAL[0] && naturalOf("Google US English") === null && naturalOf("") === null, "natural voices are told from browser voices");
+  ok(leadFor("x".repeat(75), 0.3) < 0.2 && leadFor("x".repeat(75), 1.3) > 1.5, "a slow device waits a little before a line, a quick one doesn't", [leadFor("x".repeat(75), 0.3), leadFor("x".repeat(75), 1.3)]);
+  const said = [], browser = [], real = speechSynthesis.speak;
+  let mode = "ok", cancelled = 0, disposed = 0;
+  window.__fakeNatural = async () => ({
+    sampleRate: 24000, synth: async () => new Float32Array(240000), dispose: () => disposed++,
+    stream(text, o) {
+      said.push([text, o.voice]); let off = false;
+      return { cancel: () => { off = true; cancelled++; }, async *[Symbol.asyncIterator]() { if (mode === "fail") throw new Error("test"); for (let i = 0; i < (mode === "long" ? 100 : 3) && !off; i++) yield new Float32Array(1920).fill(0.1); } };
+    }
+  });
+  speechSynthesis.speak = (u) => { browser.push(u.text); setTimeout(() => u.onend && u.onend(), 5); };
+  try {
+    const o = { voiceName: naturalKey(NATURAL[0]), lang: "en" };
+    await speak("Before it is ready.", o);
+    ok(browser.length === 1 && !said.length, "natural voice not ready: a browser voice speaks", [browser, said]);
+    await prepareNatural(); primeNatural();
+    ok(naturalState() === "ready", "natural voice loads", naturalState());
+    let words = 0; const t0 = performance.now();
+    await speak("You cut it by 40%.", { ...o, onWord: () => words++ });
+    ok(said.length === 1 && said[0][0] === "You cut it by 40 percent." && said[0][1] === NATURAL[0].id && browser.length === 1, "natural voice says the line, once", [said, browser]);
+    ok(performance.now() - t0 > 200 && words > 0 && !isSpeaking(), "it is done when the sound is, and moves the mouth", [performance.now() - t0, words]);
+    mode = "long"; const t1 = performance.now(), p = speak("A long line.", o);
+    setTimeout(cancelSpeech, 150); await p;
+    ok(performance.now() - t1 < 1500 && cancelled > 0 && browser.length === 1 && !isSpeaking(), "interrupting stops it at once", [performance.now() - t1, cancelled, browser]);
+    const faces = [], a = speak("First.", { ...o, onStart: () => faces.push("a+"), onEnd: () => faces.push("a-") });
+    const b = speak("Second.", { ...o, onStart: () => faces.push("b+"), onEnd: () => faces.push("b-") });
+    await a; setTimeout(cancelSpeech, 100); await b;
+    ok(faces.join(" ") === "a+ a- b+ b-", "a new line ends the one before it first, each once", faces);
+    // the sound is held (a phone call): the line ends, and none of it is left to play into the microphone
+    mode = "ok"; let live = 0;
+    const S = AudioBufferSourceNode.prototype, start = S.start, stop = S.stop, R = AudioContext.prototype.resume, seen = new Set();
+    S.start = function (t) { live++; seen.add(this); this._c = this.context; this.addEventListener("ended", () => { if (seen.delete(this)) live--; }); return start.call(this, t); };
+    S.stop = function () { if (seen.delete(this)) live--; return stop.call(this); };
+    AudioContext.prototype.resume = function () { return this._held ? new Promise(() => {}) : R.call(this); };
+    mode = "long"; const held = speak("Held.", o);
+    await new Promise((r) => setTimeout(r, 200));
+    const c = [...seen][0]._c; c._held = true; await c.suspend();
+    const t2 = performance.now(); await held;
+    ok(performance.now() - t2 < 9500 && live === 0, "sound held mid-line: it ends and nothing is left to play", [performance.now() - t2, live]);
+    c._held = false; S.start = start; S.stop = stop; AudioContext.prototype.resume = R; await c.resume();
+    await speak("नमस्ते", { ...o, lang: "hi" });
+    ok(browser.length === 2, "another language uses a browser voice", browser);
+    mode = "fail"; await speak("It broke here.", o);
+    ok(browser.length === 3 && naturalState() === "failed" && disposed === 1, "natural voice breaks: a browser voice says the line", [browser, naturalState()]);
+  } finally { speechSynthesis.speak = real; delete window.__fakeNatural; }
+}
 // interviewers: India set stays, an international woman and man per role
 ok(SETS.india.join() === "meera,rohan,ananya", "India set: Meera, Rohan, Ananya", SETS.india);
 for (const k of ["hr", "eng", "prod"]) { const g = SETS.intl.map((id) => PERSONAS[id]).filter((p) => p.kind === k).map((p) => p.gender).sort().join(); ok(g === "f,m", `international ${k}: a woman and a man`, g); }

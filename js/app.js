@@ -3,6 +3,7 @@ import { readFile, readText, parse } from "./resume.js";
 import { ROLES, ROUNDS, INDIA_ROUNDS, roleOf, roleName, plan, checkResume, jobSkills, ack, thinking, roundFor } from "./planner.js";
 import { report, asText, threads, wordCount } from "./analyze.js";
 import { canListen, canSpeak, loadVoices, onVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, voicesFor, speak, cancelSpeech, openMic, micLevel, micStream, closeMic, Listener, localStatus, installLocal, correct } from "./voice.js";
+import { naturalFor, naturalKey, naturalOf, canNatural, naturalState, onNatural, prepareNatural, primeNatural, warmVoice } from "./natural.js";
 import { canAccurate, accurateState, onAccurate, prepareAccurate, writeEarly, answerText, heardSoFar, talkedAt, takeMs, startTake, pauseTake, clearTake, endTakes, primeTake, resetSlow } from "./accurate.js";
 import { Brain, builtIn, gpu, modelCached } from "./brain.js";
 import { mountPip, pipState } from "./pip.js";
@@ -26,14 +27,18 @@ const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 function lightData() { return !!(navigator.connection && navigator.connection.saveData) || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); } // an iPad calls itself a Mac
 const st = {
   resume: null, job: null, bucket: null, minutes: store.pref("minutes", 30), style: store.pref("style", "realistic"), pace: store.pref("pace", "auto"), review: store.pref("review", false), accurate: store.pref("accurate", !lightData()),
+  natural: store.pref("natural", !lightData()), // the interviewer's natural voice, a download too
   lang: store.pref("lang", null), region: store.pref("region", null), locale: store.pref("locale", null), persona: store.pref("persona", null), round: store.pref("round", "auto"), voice: "", voicePicked: false,
   micOK: false, cam: false, brain: new Brain(), localRec: false
 };
-// first visit: language, interviewers and accent from the browser's languages and time zone
+// first visit: English and the international interviewers for everyone; the accent to listen for comes
+// from the browser's languages and time zone
 const guess = guessLocale();
 if (!LANGS[st.lang]) st.lang = guess.lang;
-// English can be either set (by where the visitor is); the other languages pick theirs
+// English can be either set; the other languages pick theirs
 if (!["india", "intl"].includes(st.region)) st.region = st.lang !== "en" ? LANGS[st.lang].region : PERSONAS[st.persona] ? PERSONAS[st.persona].set : guess.region;
+// chosen before the international set was everyone's default: still their choice after a change of language
+if (st.lang === "en" && st.region === "india" && !store.pref("regionMine", null)) store.setPref("regionMine", "india");
 if (!st.locale) st.locale = guess.locale;
 if (!PERSONAS[st.persona] || PERSONAS[st.persona].set !== st.region) st.persona = counterpart(PERSONAS[st.persona] ? st.persona : "meera", st.region);
 applyUI(st.lang);
@@ -42,7 +47,8 @@ startCounting();
 drawSets();
 const accent = (lang) => (lang === "en" && st.region === "india" ? "en-IN" : st.locale);
 const recLang = (lang = st.lang) => speechLang(lang, "rec", accent(lang));
-const ttsLang = (lang = st.lang) => speechLang(lang, "tts", accent(lang));
+// someone in India is heard as en-IN, but the international interviewers don't speak it
+const ttsLang = (lang = st.lang) => speechLang(lang, "tts", lang === "en" && st.region === "intl" && /^en-in$/i.test(st.locale || "") ? "en-US" : accent(lang));
 if (st.pace !== "own") st.pace = "auto";
 // the interviewer as heard: if the chosen voice is plainly the other gender (a language with no voice
 // of theirs), lines follow the voice's gender and the intro gives no name
@@ -79,7 +85,10 @@ function route() {
   if (VIEWS.includes(asked) && asked !== name && name === "home") history.replaceState(null, "", location.pathname + location.search + "#/");
   for (const v of VIEWS) $("v-" + v).hidden = v !== name;
   if (name === "home") drawHome();
-  if (name === "check") drawCheck();
+  if (name === "check") {
+    drawCheck();
+    if (st.natural && st.lang === "en") prepareNatural(); // a head start, while they look over the resume
+  }
   if (name === "setup") drawSetup();
   if (name === "report") drawReport(arg);
   if (name === "history") drawHistory();
@@ -390,7 +399,7 @@ function drawSets() {
   for (const id of ["sets"]) {
     const old = $(id); if (!old) continue;
     const g = old.cloneNode(false); old.replaceWith(g);
-    for (const k of ["india", "intl"]) { const b = el("button", null, ui(k === "india" ? "setIndia" : "setIntl")); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = k; g.appendChild(b); }
+    for (const k of ["intl", "india"]) { const b = el("button", null, ui(k === "india" ? "setIndia" : "setIntl")); b.type = "button"; b.setAttribute("role", "radio"); b.dataset.v = k; g.appendChild(b); }
     // the picker is drawn again on a change: keep keyboard focus on it
     seg(id, st.region, (v) => { const had = g.contains(document.activeElement); setRegion(v, true); if (had) setTimeout(() => { const on = $(id).querySelector('[aria-checked="true"]'); if (on) on.focus(); }); });
   }
@@ -413,11 +422,17 @@ async function drawSetup() {
     $("company").addEventListener("change", drawPlan);
     await loadVoices();
     fillVoices();
-    onVoices(() => { if (!talking) fillVoices(); }); // never change the voice mid-interview
-    $("voice").addEventListener("change", () => { st.voice = $("voice").value; st.voicePicked = true; });
+    onVoices(() => { if (!talking && !starting) fillVoices(); }); // never change the voice mid-interview
+    $("voice").addEventListener("change", () => {
+      st.voice = $("voice").value; st.voicePicked = true;
+      if (st.lang === "en" && canNatural()) { st.natural = !!naturalOf(st.voice); store.setPref("natural", st.natural); }
+      if (naturalOf(st.voice)) { primeNatural(); prepareNatural(); warmVoice(st.voice); }
+      naturalNote();
+    });
     $("voice-test").addEventListener("click", () => {
+      primeNatural();
       const f = $("face-setup"), p = persona();
-      speak(pText(p, "intro", st.lang) + " " + say("smalltalk", st.lang), { voiceName: st.voice, lang: st.lang, locale: ttsLang(), onStart: () => faceState(f, "talking"), onEnd: () => faceState(f, "idle"), onWord: () => faceWord(f) });
+      speak(pText(p, "intro", st.lang) + " " + say("smalltalk", st.lang), { voiceName: st.voice, gender: PERSONAS[st.persona].gender, lang: st.lang, locale: ttsLang(), onStart: () => faceState(f, "talking"), onEnd: () => faceState(f, "idle"), onWord: () => faceWord(f) });
     });
     $("mic-btn").addEventListener("click", askMic);
     $("mic-test").addEventListener("click", micCheck);
@@ -440,27 +455,48 @@ async function drawSetup() {
     else useLiteJob();
     if (!canListen) $("mic-t").textContent = ui("noSTT");
     tiers(); recOptions();
-  }
+  } else fillVoices(); // the last interview may have gone back to a browser voice
   drawPlan();
 }
 function fillVoices() {
   const sel = $("voice"), p = PERSONAS[st.persona], tts = ttsLang();
   const vs = voicesFor(rankVoices(allVoices(), { lang: tts, gender: p.gender }), p.gender);
   sel.textContent = "";
+  const own = st.lang === "en" && canNatural() && naturalState() !== "slow" ? naturalFor(p) : [];
+  own.forEach((v) => { const o = el("option", null, ui("voiceOwn", { x: v.name })); o.value = naturalKey(v); sel.appendChild(o); });
   vs.forEach((v) => {
     const where = v.localService === false ? " · " + ui("online") + " (" + (/google/i.test(v.name) ? "Google" : /microsoft/i.test(v.name) ? "Microsoft" : "…") + ")" : "";
     const o = el("option", null, `${v.name.replace(/^(Microsoft|Google)\s*/, "").replace(/\s*Online \(Natural\)/, "").replace(/\s*-\s*.*$/, "")}${isNatural(v) ? " · " + ui("voiceNatural") : ""} · ${v.lang}${where}`);
     o.value = v.name; sel.appendChild(o);
   });
-  sel.hidden = !vs.length;
-  if (!st.voicePicked || !vs.some((v) => v.name === st.voice)) st.voice = vs[0] ? vs[0].name : "";
+  sel.hidden = !vs.length && !own.length;
+  if (!st.voicePicked || ![...sel.options].some((o) => o.value === st.voice)) st.voice = own.length && (st.natural || !vs.length) ? naturalKey(own[0]) : vs[0] ? vs[0].name : "";
   sel.value = st.voice;
+  if (naturalOf(st.voice)) { prepareNatural(); warmVoice(st.voice); }
+  naturalNote();
   const hintEl = $("voice-hint");
-  if (!vs.length && canSpeak) { hintEl.textContent = ui("noVoiceLang", { x: LANGS[st.lang].label }); hintEl.hidden = false; $("more").open = true; }
+  if (naturalOf(st.voice)) hintEl.hidden = true;
+  else if (!vs.length && canSpeak) { hintEl.textContent = ui("noVoiceLang", { x: LANGS[st.lang].label }); hintEl.hidden = false; $("more").open = true; }
   else if (wantEdge(allVoices(), tts) && !isEdge()) { hintEl.textContent = ui("voiceHintEdge", { x: LANGS[st.lang].label }); hintEl.hidden = false; }
   else hintEl.hidden = true;
-  $("voice-test").disabled = !vs.length;
+  $("voice-test").disabled = !vs.length && !own.length;
 }
+// the natural voice's download, next to the start button
+let naturalProgress = 0;
+function naturalNote() {
+  const side = $("voice-side"), s = naturalState(), on = st.lang === "en" && s !== "off" && (!!naturalOf(st.voice) || s === "slow");
+  side.hidden = !on;
+  side.setAttribute("aria-live", s === "loading" ? "off" : "polite");
+  const say = !on ? "" : s === "loading" ? ui("naturalLoading", { n: Math.round(naturalProgress * 100) }) : ui(s === "ready" ? "naturalReady" : s === "slow" ? "naturalSlow" : "naturalFailed");
+  if (side.textContent !== say) side.textContent = say;
+}
+onNatural((s, p) => {
+  naturalProgress = p;
+  // never change the voice mid-interview
+  if (s === "slow" && setupReady && !talking && !starting) { st.voicePicked = false; fillVoices(); }
+  else if (s === "ready") warmVoice(st.voice);
+  naturalNote();
+});
 // on-device speech recognition, where the browser offers it
 // accurate listening: a speech model on this device rewrites each English answer from its audio
 const accurateOn = () => st.accurate && canAccurate() && S && S.lang === "en";
@@ -688,6 +724,7 @@ const CUE = 1100; // the ui("gotItShort") ring before an automatic end
 async function startInterview() {
   countEvent("interview-started"); countEvent("language-" + st.lang);
   $("ui-lang").disabled = true;
+  if (naturalOf(st.voice)) primeNatural();
   if (st.accurate && st.lang === "en") { prepareAccurate(); primeTake(); resetSlow(); }
   if (talking || starting) return;
   starting = true;
@@ -698,6 +735,11 @@ async function begin() {
   const roleText = $("role").value.trim() || (st.job && st.job.title) || (st.bucket && st.bucket.prof.familyName) || "";
   const role = roleOf(roleText);
   const company = $("company").value.trim() || (st.job && st.job.company) || "";
+  // one voice for the whole interview: if the natural one isn't here yet, a browser voice takes this one
+  if (naturalOf(st.voice) && naturalState() !== "ready") {
+    const g = PERSONAS[st.persona].gender, v = voicesFor(rankVoices(allVoices(), { lang: ttsLang(), gender: g }), g)[0];
+    st.voicePicked = false; st.voice = v ? v.name : "";
+  }
   const p = persona();
   let bucket = null, bkInfo = null;
   if (st.bucket) {
@@ -736,7 +778,7 @@ async function begin() {
   clearInterval(clock); clock = setInterval(tickClock, 500); tickClock();
   clearInterval(endT); endT = setInterval(endTick, 150);
   window.addEventListener("beforeunload", unloadGuard);
-  if (!rankVoices(allVoices(), { lang: ttsLang(S.lang) }).length && canSpeak) toast(ui("noVoiceToast", { x: LANGS[S.lang].label }), 6000);
+  if (!naturalOf(st.voice) && !rankVoices(allVoices(), { lang: ttsLang(S.lang) }).length && canSpeak) toast(ui("noVoiceToast", { x: LANGS[S.lang].label }), 6000);
   askMain(0, pText(p, "intro", S.lang));
 }
 function unloadGuard(e) { if (talking) { e.preventDefault(); e.returnValue = ""; } }
@@ -798,7 +840,7 @@ async function speakThen(text, { show, kind = "follow", ackText = "", count } = 
   S.turns.push({ who: "them", text: show || text, ack: ackText, kind });
   st.brain.remember(persona().name, full);
   lastSaid = full; speakAt = performance.now();
-  if (canSpeak) await speak(full, { voiceName: st.voice, lang: S.lang, locale: ttsLang(S.lang), onWord: () => faceWord(face()) });
+  if (canSpeak) await speak(full, { voiceName: st.voice, gender: PERSONAS[st.persona].gender, lang: S.lang, locale: ttsLang(S.lang), onWord: () => faceWord(face()) });
   if (my !== turnId || !talking) return;
   // the speakers' last syllable shouldn't be heard as an answer
   if (canSpeak && !typed) await new Promise((r) => setTimeout(r, AFTER_TTS));
@@ -919,7 +961,7 @@ async function sayAside(text) {
   $("t-ack").textContent = text;
   S.turns.push({ who: "them", text, kind: "aside", meta: true });
   watchBarge(text, my);
-  if (canSpeak) await speak(text, { voiceName: st.voice, lang: S.lang, locale: ttsLang(S.lang), onWord: () => faceWord(face()) });
+  if (canSpeak) await speak(text, { voiceName: st.voice, gender: PERSONAS[st.persona].gender, lang: S.lang, locale: ttsLang(S.lang), onWord: () => faceWord(face()) });
   if (my !== turnId || !talking) return;
   stopBarge();
   phase = "listening"; $("t-done").disabled = false;
@@ -1129,7 +1171,7 @@ async function closeWith(text, theyAsked) {
   const my = ++turnId; responded = my; phase = "speaking"; setState("talking", ui("speaking"));
   $("t-ack").textContent = ""; $("t-q").textContent = reply;
   S.turns.push({ who: "them", text: reply, kind: "bye" });
-  if (canSpeak) await speak(reply, { voiceName: st.voice, lang, locale: ttsLang(lang), onWord: () => faceWord(face()) });
+  if (canSpeak) await speak(reply, { voiceName: st.voice, gender: PERSONAS[st.persona].gender, lang, locale: ttsLang(lang), onWord: () => faceWord(face()) });
   if (my !== turnId || !talking) return;
   endInterview();
 }
@@ -1138,7 +1180,7 @@ function pauseNow() {
   stopListening(); setState("idle", ui("paused"));
   const t = line("paused", S.lang);
   $("t-ack").textContent = t;
-  if (canSpeak) speak(t, { voiceName: st.voice, lang: S.lang });
+  if (canSpeak) speak(t, { voiceName: st.voice, gender: PERSONAS[st.persona].gender, lang: S.lang });
   $("t-done").textContent = ui("resume"); $("t-done").disabled = false;
 }
 function done() {
@@ -1162,7 +1204,7 @@ $("t-repeat").addEventListener("click", () => {
   const my = ++turnId;
   phase = "speaking"; $("t-done").disabled = true;
   setState("talking", ui("repeating"));
-  speak(cur.q, { voiceName: st.voice, lang: S.lang, locale: ttsLang(S.lang), onWord: () => faceWord(face()) }).then(() => {
+  speak(cur.q, { voiceName: st.voice, gender: PERSONAS[st.persona].gender, lang: S.lang, locale: ttsLang(S.lang), onWord: () => faceWord(face()) }).then(() => {
     if (my !== turnId || !talking) return;
     phase = "listening"; $("t-done").disabled = false;
     if (typed) { setState("idle", listenLabel()); $("t-type").focus(); }
