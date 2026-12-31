@@ -239,6 +239,11 @@ export const UI_EN = {
   "round_campus": "Campus placement / service-company HR round (India)",
   "voiceOnline": "{x} (online)",
   "voiceNatural": "natural",
+  "voiceOwn": "{x} · most human, on this device",
+  "naturalLoading": "Downloading the interviewer's natural voice… {n}%. If you start now, a browser voice is used.",
+  "naturalReady": "The natural voice is ready.",
+  "naturalSlow": "This device is too slow for the natural voice, so a browser voice is used.",
+  "naturalFailed": "The natural voice couldn't load, so a browser voice is used.",
   "noVoiceOpt": "No voice: questions on screen only",
   "langHintHinglish": "Hindi and English mixed, in Roman script",
   "pastedText": "Pasted text",
@@ -336,17 +341,13 @@ export function applyUI(lang) {
   for (const e of document.querySelectorAll("[data-i-al]")) e.setAttribute("aria-label", ui(e.dataset.iAl));
 }
 
-// the first visit's defaults, from the browser's languages and time zone
+// the first visit's defaults: English and the international interviewers for everyone, everything else
+// a click away. locale is the accent to listen for, from the browser's languages and time zone.
 export function guessLocale(langs = navigator.languages || [navigator.language || "en"], tz = (Intl.DateTimeFormat().resolvedOptions().timeZone || "")) {
   const list = langs.map((l) => String(l || "").toLowerCase());
   const india = tz === "Asia/Kolkata" || tz === "Asia/Calcutta" || list.some((l) => l === "hi" || l.startsWith("hi-") || l === "en-in");
-  for (const l of list) {
-    const p = l.split("-")[0];
-    // India: English (India) with the Indian interviewers; Hindi and Hinglish are one click away
-    if (p === "hi") return { lang: "en", region: "india", locale: "en-IN" };
-    const loc = l.replace(/^([a-z]+)-([a-z]+)$/, (m, a, b) => a + "-" + (b.length === 2 ? b.toUpperCase() : b));
-    if (["es", "pt", "fr", "de"].includes(p)) return { lang: p, region: "intl", locale: loc };
-    if (p === "en") return india ? { lang: "en", region: "india", locale: "en-IN" } : { lang: "en", region: "intl", locale: loc };
-  }
-  return { lang: "en", region: india ? "india" : "intl", locale: india ? "en-IN" : "en-US" };
+  const first = list.find((l) => ["en", "es", "pt", "fr", "de"].includes(l.split("-")[0]));
+  const own = first && first.replace(/^([a-z]+)-([a-z]+)$/, (m, a, b) => a + "-" + (b.length === 2 ? b.toUpperCase() : b));
+  // kept for Spanish, Portuguese, French and German too, for when the person picks that language
+  return { lang: "en", region: "intl", locale: own && !own.startsWith("en") ? own : india ? "en-IN" : own || "en-US" };
 }

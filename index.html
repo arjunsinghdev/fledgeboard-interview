@@ -132,6 +132,7 @@
                 <p class="fine" id="job-t" role="status"></p>
               </details>
               <span class="label" data-i="yourInterviewer">Your interviewer</span>
+              <div class="seg sets" id="sets" role="radiogroup" aria-label="Interviewers" data-i-al="alSets"></div>
               <div class="personas" role="radiogroup" aria-label="Interviewer" data-i-al="alInterviewer" id="personas"></div>
               <span class="label" data-i="length">Length</span>
               <div class="seg" role="radiogroup" aria-label="Length" data-i-al="alLength" id="len">
@@ -147,8 +148,6 @@
           <details class="card more" id="more">
             <summary><b data-i="moreOptions">More options</b> <span class="muted" id="more-now"></span></summary>
             <div class="fields">
-              <span class="label" data-i="interviewers">Interviewers</span>
-              <div class="seg sets" id="sets" role="radiogroup" aria-label="Interviewers" data-i-al="alSets"></div>
               <label class="label" for="company" data-i="company">Company <span class="opt" data-i="optional">optional</span></label>
               <input id="company" placeholder="e.g. Razorpay, a fintech startup" data-i-ph="phCompany" autocomplete="off">
               <label class="label" for="round" data-i="round">Round <span class="opt" data-i="roundNote">in the style of; not any company's real questions</span></label>
@@ -187,12 +186,13 @@
         <aside class="setup__side">
           <div class="card pipcard">
             <div class="face face--card" id="face-setup" data-state="idle"></div>
-            <b id="who-name">Meera</b><span class="muted" id="who-role">HR, talent team</span>
+            <b id="who-name">Sarah</b><span class="muted" id="who-role">Recruiter</span>
             <p class="fine" id="who-blurb"></p>
             <div class="cover" id="cover" hidden><b data-i="cover">What this interview will cover</b><span class="muted" id="cover-name"></span><ul id="cover-list"></ul></div>
             <p class="plan" id="plan"></p>
             <button class="hold" type="button" id="start" aria-describedby="start-hint"><span class="hold__fill" aria-hidden="true"></span><span class="hold__t" data-i="holdStart">Hold to start</span></button>
             <p class="fine center" id="acc-side" aria-live="polite" hidden></p>
+            <p class="fine center" id="voice-side" aria-live="polite" hidden></p>
             <p class="fine center" id="start-hint" data-i="holdHint">Press and hold, or press Enter.</p>
           </div>
         </aside>
@@ -210,7 +210,7 @@
         </div>
         <div class="stage">
           <div class="face face--stage" id="face-talk" data-state="idle"></div>
-          <p class="who2"><b id="t-name">Meera</b> <span class="muted" id="t-role"></span></p>
+          <p class="who2"><b id="t-name">Sarah</b> <span class="muted" id="t-role"></span></p>
           <p class="state" id="t-state" aria-live="polite" data-i="gettingReady">Getting ready…</p>
           <video class="selfie" id="selfie" muted playsinline hidden></video>
         </div>

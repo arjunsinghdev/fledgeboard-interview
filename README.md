@@ -26,9 +26,12 @@ follows up on what you actually said, and at the end shows you what to fix.
   think" all work. If you're stuck it gives a hint, then moves on.
 - **Pick the round.** Screening, behavioural (STAR), technical, hiring manager, founder, or campus
   placement, and how long it lasts.
-- **Nine interviewers, seven languages.** An Indian set (Meera, Rohan, Ananya) and an international set,
-  speaking English, Hinglish, Hindi, Spanish, Portuguese, French or German. The voice always matches the
-  interviewer.
+- **Nine interviewers, seven languages.** An international set and an Indian one (Meera, Rohan, Ananya),
+  speaking English, Hinglish, Hindi, Spanish, Portuguese, French or German. It starts in English with the
+  international set; both are one click to change.
+- **A human voice.** In English each interviewer has their own natural voice, made on your device by a small
+  speech model (Phonon). It downloads once, about 70 MB. Until it's ready, on phones unless you pick it, and
+  in the other languages, the best voice your browser has is used.
 - **Natural turn-taking.** It knows when you've finished from your pauses, or you can talk at your own pace
   and press Done.
 - **Hears you better.** Common mishearings are fixed
@@ -57,7 +60,7 @@ flowchart LR
   PL --> LOOP
   subgraph LOOP["The conversation"]
     direction TB
-    TTS["Interviewer speaks<br/>speechSynthesis, sentence by sentence"] --> L["You answer<br/>Web Speech recognition<br/>+ Moonshine on device for English"]
+    TTS["Interviewer speaks<br/>Phonon on device for English<br/>or speechSynthesis"] --> L["You answer<br/>Web Speech recognition<br/>+ Moonshine on device for English"]
     L --> C["convo.js<br/>what the reply means:<br/>answer · clarify · repeat · don't know"]
     C --> BR{"brain.js"}
     BR -->|"1"| RU["Rules"]
@@ -97,6 +100,7 @@ sequenceDiagram
 |---|---|
 | `js/app.js` | screens, setup, the interview loop, turn-taking, the report |
 | `js/voice.js` | speech out (voice ranking, gender, sentence by sentence) and in (recognition, hints, corrections, echo filter) |
+| `js/natural.js`, `js/voice-worker.js` | the natural voice: Phonon 31M on WebGPU or WebAssembly, and its playback |
 | `js/accurate.js`, `js/speech-worker.js` | accurate listening: Moonshine base on WebAssembly |
 | `js/convo.js` | intents, follow-ups that quote you, when to move on, the "nothing invented" check |
 | `js/planner.js` | rounds, question pools, job and bucket questions |
@@ -113,8 +117,8 @@ Plain ES modules with no build step. Open `index.html` through any static server
 
 - No accounts, and nothing stored on a server. History lives in your browser's localStorage.
 - Browser speech recognition in Chrome and Edge sends audio to Google or Microsoft. With accurate listening
-  on, a second copy of each answer is written out on your device. Edge's natural voices are online; the
-  voice menu marks which ones are.
+  on, a second copy of each answer is written out on your device. The natural
+  English voice is made on your device. Edge's natural voices are online; the voice menu marks which ones are.
 - Visits and a few anonymous events (interview started or finished, language) are counted with GoatCounter,
   which uses no cookies and keeps no personal data.
 

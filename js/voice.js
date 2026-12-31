@@ -1,6 +1,8 @@
 // Voice in the browser: speech recognition for your answers, speech synthesis
 // for the interviewer, and a microphone level to react to. Nothing is recorded.
 
+import { naturalOf, sayNatural, stopNatural } from "./natural.js";
+
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 export const canListen = !!SR;
 export const canSpeak = "speechSynthesis" in window;
@@ -86,13 +88,28 @@ const jitter = (a, b) => a + Math.random() * (b - a);
 // sounds less like a machine; resolves when done or stopped
 // lang: the interview language ("en", "es", "hi"…); locale: its voice language ("en-IN", "es-MX"…)
 const LOC = { en: "en-US", hinglish: "en-IN", hi: "hi-IN", es: "es-ES", pt: "pt-BR", fr: "fr-FR", de: "de-DE" };
-export function speak(text, { voiceName, lang = "en", locale = "", rate = 1, onStart, onEnd, onWord } = {}) {
+// voiceName: a browser voice's name or a natural voice (natural.js); if that can't speak, the best
+// browser voice of the interviewer's gender does
+export async function speak(text, o = {}) {
+  const lang = o.lang || "en", clean = naturalOf(o.voiceName) && lang === "en" ? speakable(text, lang) : "";
+  if (!clean) return speakBrowser(text, o);
+  cancelSpeech();
+  const my = ++natural;
+  speaking = true; o.onStart && o.onStart();
+  naturalEnd = () => { naturalEnd = null; speaking = false; o.onEnd && o.onEnd(); };
+  const said = await sayNatural(clean, o.voiceName, { onWord: o.onWord });
+  if (my !== natural) return; // stopped, and cancelSpeech said so
+  if (!said) { naturalEnd = null; return speakBrowser(text, o); }
+  naturalEnd();
+}
+let natural = 0, naturalEnd = null;
+function speakBrowser(text, { voiceName, gender = "", lang = "en", locale = "", rate = 1, onStart, onEnd, onWord } = {}) {
   const loc = locale || LOC[lang] || "en-US";
   const clean = speakable(text, lang);
   if (!canSpeak || !clean) { onEnd && onEnd(); return Promise.resolve(); }
   cancelSpeech();
   const parts = clean.match(/[^.!?।]+[.!?।]+|\S[^.!?।]*$/g) || [clean];
-  const voice = voices.find((v) => v.name === voiceName) || rankVoices(voices, { lang: loc })[0];
+  const voice = voices.find((v) => v.name === voiceName) || rankVoices(voices, { lang: loc, gender })[0];
   speaking = true; onStart && onStart();
   return new Promise((resolve) => {
     let i = 0, done = false, guard = null, gap = null;
@@ -123,7 +140,7 @@ export function speak(text, { voiceName, lang = "en", locale = "", rate = 1, onS
     next();
   });
 }
-export function cancelSpeech() { if (stopSpeak) stopSpeak(); else if (canSpeak) speechSynthesis.cancel(); }
+export function cancelSpeech() { natural++; stopNatural(); if (naturalEnd) naturalEnd(); if (stopSpeak) stopSpeak(); else if (canSpeak) speechSynthesis.cancel(); }
 
 // ---------- microphone level ----------
 let stream = null, ctx = null, analyser = null, raf = 0;
