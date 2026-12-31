@@ -110,6 +110,20 @@ export function actions(text) {
   for (const m of t.matchAll(/(?<![\p{L}])(?:ich\s+habe|habe\s+ich)\s+([^.,;!?]{4,60}?)\s+(gebaut|entwickelt|implementiert|erstellt|gemacht|geschrieben|geleitet|automatisiert|behoben|optimiert|migriert|hinzugefügt|eingebaut|eingeführt|reduziert|verbessert|programmiert|ergänzt)(?![\p{L}])/giu)) out.push(m[1].trim() + " " + m[2]);
   return out.slice(0, 3);
 }
+// ---------- quoting the person back in English ----------
+// "for my college" → "for your college", "wrote it myself" → "wrote it yourself"
+const FLIP = { my: "your", our: "your", mine: "yours", ours: "yours", myself: "yourself", ourselves: "yourselves", me: "you", us: "you", i: "you", we: "you" };
+export const yours = (x) => (x || "").replace(/\b(my|our|mine|ours|myself|ourselves|me|us|i|we)\b/gi, (m) => FLIP[m.toLowerCase()]);
+// "wrote the queue" → "write the queue", for "why did you …" and "if you had to …"
+const BASE = { built: "build", wrote: "write", designed: "design", led: "lead", set: "set", created: "create", changed: "change", fixed: "fix", decided: "decide", moved: "move", migrated: "migrate", automated: "automate", added: "add", cut: "cut", reduced: "reduce", improved: "improve", launched: "launch", shipped: "ship", implemented: "implement", optimized: "optimize", optimised: "optimise", rewrote: "rewrite", refactored: "refactor", scaled: "scale", deployed: "deploy", tested: "test", handled: "handle", managed: "manage", started: "start", made: "make", used: "use", chose: "choose", picked: "pick", introduced: "introduce", replaced: "replace", split: "split" }; // every verb actions() finds
+export const baseForm = (x) => (x || "").replace(/^\S+/, (v) => BASE[v.toLowerCase()] || v);
+// the thing itself: "wrote the refund queue myself" → "the refund queue"
+export const thing = (x) => (x || "").replace(/^(set up|\S+)\s+/i, "").replace(/\s+(myself|yourself|for|with|in|to|from|that|using|on|at|by|when|after)\b.*$/i, "");
+// "I haven't used Kubernetes, but I have used Docker" → "I have used Docker"; "" when all of it is a no
+const NEG = /\b(haven't|have not|hadn't|had not|didn't|did not|don't|do not|never|wasn't|weren't|can't|cannot)\b/i;
+export const claimed = (t) => { const m = (t || "").match(/^([^.!?]*?)[,;]?\s+but\s+(.+)$/is); if (m && NEG.test(m[1])) return m[2]; return NEG.test(((t || "").match(/^[^.,;!?]*/) || [""])[0]) ? "" : t || ""; };
+// something they did, told as a story: "I showed him the numbers"
+const STORY = /\bI\s+(?:\w+ed|built|wrote|led|made|took|told|gave|went|got|found|ran|did|said|spoke|kept|chose|set|put|held|began|taught|brought|sent|met|won|lost|left|came|saw|knew|thought|cut)\b/gi;
 const WE_P = /\b(we|our team|the team|humne|hamne|humari team)\b[^.,;!?]{3,50}|हमने[^।,.!?]{3,50}/i;
 
 // ---------- how good an answer is ----------
@@ -125,8 +139,10 @@ export function judge(answer, q, ctx = {}) {
   const relevant = ctx.follow || !key.length || key.some((k) => l.includes(k.split(/[ ,]/)[0])) || n > 25 && !ctx.otherAbout;
   const c = claims(t), tech = techsIn(t), act = actions(t);
   const uniq = new Set(w.map((x) => x.toLowerCase())).size;
+  const story = (t.match(STORY) || []).length;
   const m = {
-    specific: n >= 25 && (EXAMPLE.test(t) || lx("example").test(l) || c.length > 0 || act.length > 0 || tech.length > 0),
+    // spoken answers are short: eighteen words with a number or something they did can be a real answer
+    specific: n >= 18 && (story > 1 || EXAMPLE.test(t) || lx("example").test(l) || c.length > 0 || act.length > 0 || tech.length > 0),
     numbers: c.length > 0,
     ownership: own > 0 && !(we >= 3 && we > own * 1.5),
     reasoning: REASON.test(t) || lx("reason").test(l),
@@ -138,8 +154,9 @@ export function judge(answer, q, ctx = {}) {
     short: n < 25
   };
   m.score = ["specific", "numbers", "ownership", "reasoning", "outcome"].filter((k) => m[k]).length + (m.relevant ? 0 : -2) + (m.padded ? -1 : 0);
-  m.weak = m.short || m.score <= 1;
-  return { m, claims: c, tech, actions: act, we: (t.match(WE_P) || [])[0] || "" };
+  m.weak = m.score <= 1 || (m.short && m.score < 3);
+  if (story > 1 && !m.padded) m.weak = false; // told what they did: that is never "stuck"
+  return { m, claims: c, tech, actions: act, story, we: (t.match(WE_P) || [])[0] || "" };
 }
 
 // ---------- follow-up lines in three languages; {x} is the person's own words ----------
@@ -147,15 +164,15 @@ const F = {
   claim: { en: ["You said {x}. How did you measure that, and what was it before?", "You mentioned {x}. How do you know that number is right?"], hinglish: ["Aapne bola {x}. Yeh measure kaise kiya, aur pehle kitna tha?", "Aapne {x} mention kiya. Yeh number sahi hai, yeh kaise pata?"], hi: ["आपने कहा {x}। यह कैसे मापा, और पहले कितना था?", "आपने {x} बताया। यह आँकड़ा सही है, यह कैसे पता?"] },
   claimRange: { en: ["You said {x}. How did you measure that, and what made the difference?", "You mentioned {x}. How do you know it was your change that did it?"], hinglish: ["Aapne bola {x}. Yeh measure kaise kiya, aur farak kis wajah se aaya?", "Aapne {x} bola. Kaise pata ki yeh aapke change ki wajah se hua?"], hi: ["आपने कहा {x}। यह कैसे मापा, और फ़र्क़ किस वजह से आया?", "आपने {x} कहा। कैसे पता कि यह आपके बदलाव की वजह से हुआ?"] },
   how: { en: ["You said you {x}. How exactly did you do that, step by step?", "Walk me through how you {x}."], hinglish: ["Aapne kaha \"{x}\". Exactly kaise kiya, step by step?", "\"{x}\", yeh kaise kiya, thoda walk through karo."], hi: ["आपने कहा \"{x}\"। ठीक-ठीक कैसे किया, एक-एक कदम?", "\"{x}\", यह कैसे किया, थोड़ा विस्तार से बताइए।"] },
-  why: { en: ["Why did you {x}, and not something else?", "What made you decide to {x}?"], hinglish: ["\"{x}\", yeh hi kyun kiya, kuch aur kyun nahi?", "\"{x}\" karne ka decision kaise liya?"], hi: ["\"{x}\", यही क्यों किया, कुछ और क्यों नहीं?", "\"{x}\" करने का फ़ैसला कैसे लिया?"] },
+  why: { en: ["Why did you {b}, and not something else?", "What made you decide to {b}?"], hinglish: ["\"{x}\", yeh hi kyun kiya, kuch aur kyun nahi?", "\"{x}\" karne ka decision kaise liya?"], hi: ["\"{x}\", यही क्यों किया, कुछ और क्यों नहीं?", "\"{x}\" करने का फ़ैसला कैसे लिया?"] },
   tech: { en: ["Why {x} there rather than {y}?", "What would have been different with {y} instead of {x}?"], hinglish: ["Wahan {x} kyun, {y} kyun nahi?", "{x} ki jagah {y} hota toh kya alag hota?"], hi: ["वहाँ {x} क्यों, {y} क्यों नहीं?", "{x} की जगह {y} होता तो क्या अलग होता?"] },
   part: { en: ["You said \"{x}\". What was your part versus the team's?", "In \"{x}\", which piece was yours alone?"], hinglish: ["Aapne kaha \"{x}\". Isme aapka part kya tha aur team ka kya?", "\"{x}\" mein exactly aapne khud kya kiya?"], hi: ["आपने कहा \"{x}\"। इसमें आपका हिस्सा क्या था और टीम का क्या?", "\"{x}\" में ख़ुद आपने क्या किया?"] },
   outcome: { en: ["And when you {x}, what happened in the end? What changed?", "So after you {x}, how did it turn out?"], hinglish: ["Aur \"{x}\" ke baad end mein kya hua? Kya badla?", "\"{x}\" ke baad result kya raha?"], hi: ["और \"{x}\" के बाद आख़िर में क्या हुआ? क्या बदला?", "\"{x}\" के बाद नतीजा क्या रहा?"] },
   example: { en: ["You mentioned \"{x}\". Can you take me through one specific time that happened?", "Give me one concrete example of \"{x}\": when was it, and what did you do?"], hinglish: ["Aapne \"{x}\" bola. Koi ek specific time batao jab aisa hua?", "\"{x}\" ka ek concrete example do: kab hua, aur aapne kya kiya?"], hi: ["आपने \"{x}\" कहा। कोई एक ख़ास मौक़ा बताइए जब ऐसा हुआ?", "\"{x}\" का एक ठोस उदाहरण दीजिए: कब हुआ, और आपने क्या किया?"] },
   wrong: { en: ["While you {x}, what went wrong, and how did you handle it?"], hinglish: ["\"{x}\" ke time kya galat hua, aur aapne kaise handle kiya?"], hi: ["\"{x}\" के समय क्या गड़बड़ हुई, और आपने कैसे संभाला?"] },
   scale: { en: ["If {x} had ten times the load, what would break first?"], hinglish: ["Agar \"{x}\" pe das guna load aaye, toh sabse pehle kya tootega?"], hi: ["अगर \"{x}\" पर दस गुना भार आए, तो सबसे पहले क्या टूटेगा?"] },
-  tradeoff: { en: ["What did you give up when you {x}?", "What was the trade-off in choosing to {x}?"], hinglish: ["\"{x}\" karte waqt kya chhodna pada?", "\"{x}\" choose karne mein trade-off kya tha?"], hi: ["\"{x}\" करते समय क्या छोड़ना पड़ा?", "\"{x}\" चुनने में क्या समझौता करना पड़ा?"] },
-  again: { en: ["If you did \"{x}\" again today, what would you change?"], hinglish: ["Agar aaj \"{x}\" dobara karna ho, toh kya badloge?"], hi: ["अगर आज \"{x}\" दोबारा करना हो, तो क्या बदलेंगे?"] },
+  tradeoff: { en: ["What did you give up when you {x}?", "What was the trade-off in choosing to {b}?"], hinglish: ["\"{x}\" karte waqt kya chhodna pada?", "\"{x}\" choose karne mein trade-off kya tha?"], hi: ["\"{x}\" करते समय क्या छोड़ना पड़ा?", "\"{x}\" चुनने में क्या समझौता करना पड़ा?"] },
+  again: { en: ["If you had to {b} again today, what would you change?"], hinglish: ["Agar aaj \"{x}\" dobara karna ho, toh kya badloge?"], hi: ["अगर आज \"{x}\" दोबारा करना हो, तो क्या बदलेंगे?"] },
   people: { en: ["When you {x}, how did the people around you react, and what did you learn from it?"], hinglish: ["\"{x}\" ke time logon ka reaction kya tha, aur aapne kya seekha?"], hi: ["\"{x}\" के समय लोगों की प्रतिक्रिया क्या थी, और आपने क्या सीखा?"] },
   focus: { en: ["That's a lot of ground. In one line: what was the result of {x}?"], hinglish: ["Aapne kaafi kuch bataya. Ek line mein: \"{x}\" ka result kya tha?"], hi: ["आपने काफ़ी कुछ बताया। एक वाक्य में: \"{x}\" का नतीजा क्या था?"] },
   more: { en: ["You said \"{x}\". Can you say more about that? What exactly did you do?"], hinglish: ["Aapne bola \"{x}\". Thoda aur batao, exactly kya kiya?"], hi: ["आपने कहा \"{x}\"। इसके बारे में थोड़ा और बताइए, ठीक-ठीक क्या किया?"] },
@@ -163,13 +180,20 @@ const F = {
   pointBack: { en: ["I think that was more about {x}. I was asking about {y}. Could you tell me about that?"], hinglish: ["Yeh zyada {x} ke baare mein tha. Main {y} ke baare mein pooch rahi thi. Uske baare mein batao?"], hi: ["यह ज़्यादा {x} के बारे में था। मैं {y} के बारे में पूछ रही थी। उसके बारे में बताइए?"] },
   pointBackM: { hinglish: ["Yeh zyada {x} ke baare mein tha. Main {y} ke baare mein pooch raha tha. Uske baare mein batao?"], hi: ["यह ज़्यादा {x} के बारे में था। मैं {y} के बारे में पूछ रहा था। उसके बारे में बताइए?"] }
 };
+// asked in English only, where the person's words can be turned round instead of quoted
+const F_EN = {
+  start: { en: ["You said you {x}. Take me through it from the start: what was the problem, and what did you do first?"] },
+  againAny: { en: ["If you did that again today, what would you change?"] }
+};
 const fl = (key, lang, p, asked) => {
-  if (!F[key]) return null;
-  const opts = (F[key][lang] || (key.endsWith("M") ? null : F[key].en) || []).map((s) => fmt(s, p)).filter((s) => !asked.has(norm(s)));
+  const f = F[key] || F_EN[key];
+  if (!f) return null;
+  const opts = (f[lang] || (key.endsWith("M") ? null : f.en) || []).map((s) => fmt(s, p)).filter((s) => !asked.has(norm(s)));
   return opts[0] || null;
 };
 export const norm = (s) => (s || "").toLowerCase().replace(/[^\p{L}\p{M}\d ]+/gu, "").replace(/\s+/g, " ").trim();
-const short = (s, n = 8) => { const w = words(s); return w.length > n ? w.slice(0, n).join(" ") + "…" : s.trim(); };
+// the first words, never ending on a small word: "We measured it for two weeks and the…" stops at "weeks"
+const short = (s, n = 8) => { const w = words(s); return w.length > n ? w.slice(0, n).join(" ").replace(/(?:\s+(?:and|the|a|an|of|to|in|for|with|but|so|that|i|we|my|our|was|were|have|is|it))+$/i, "") + "…" : s.trim().replace(/[.!?]+$/, ""); };
 
 // ---------- replies to meta-turns ----------
 const M = {
@@ -280,10 +304,13 @@ export function next(thread, answer, o) {
   if (q.kind === "open" && words(answer).length > 60 && thread.depth >= 1) return done("satisfied");
   // choose the next cross-question from what they actually said
   const act = J.actions[0], cl = J.claims.find((c) => !thread.used.has("c:" + c)), tech = J.tech.find((t) => !thread.used.has("t:" + t));
-  const firstWords = short(answer, 8);
+  const en = lang === "en", quote = en ? claimed(answer) : answer, firstWords = quote ? short(quote, 8) : "";
+  // a choice ("I chose Postgres") isn't something done step by step, and one already explained isn't asked about twice
+  const choice = en && /^(chose|picked|decided|used)\b/i.test(act || "");
   const pick = (type, p, mark) => {
     if (thread.types.has(type)) return null;
-    const t = fl(type, lang, p, asked);
+    if (p.x === "") return null; // nothing of theirs to quote
+    const t = fl(type, lang, en && p.x === act ? { ...p, x: yours(act), b: yours(baseForm(act)) } : p, asked);
     if (!t) return null;
     if (mark) thread.used.add(mark);
     return { action: "probe", type, text: t, j: J };
@@ -299,15 +326,15 @@ export function next(thread, answer, o) {
   if (m.long) tries.push(() => act && pick("focus", { x: act }));
   if (!m.ownership && J.we) tries.push(() => pick("part", { x: short(J.we, 7) }));
   if (cl) tries.push(() => pick(/\b(from|to|se)\b|से/.test(cl) ? "claimRange" : "claim", { x: cl }, "c:" + cl));
-  if (!m.specific) tries.push(() => pick("example", { x: act || firstWords }));
+  if (!m.specific) tries.push(() => (en && act ? pick(choice ? "tradeoff" : "start", { x: act }) : en && J.story ? null : pick("example", { x: act || firstWords })));
   if (!m.outcome && act) tries.push(() => pick("outcome", { x: act }));
   if (tech && (persona ? persona.kind !== "hr" : true)) tries.push(() => pick("tech", { x: tech, y: altFor(tech, lang) }, "t:" + tech));
   // one level deeper each time: how → why → what if
   if (act) {
     const ladder = persona && persona.kind === "prod" ? ["how", "tradeoff", "why", "wrong", "again"] : persona && persona.kind === "hr" ? ["how", "people", "wrong", "again"] : ["how", "why", "scale", "wrong", "again"];
-    for (const t of ladder) tries.push(() => pick(t, { x: t === "scale" ? (q.about || act) : act }));
+    for (const t of ladder) if (!(choice && (t === "how" || t === "wrong" || (t === "why" && m.reasoning)))) tries.push(() => pick(t, { x: t === "scale" ? (q.about || (en ? yours(thing(act)) : act)) : act }));
   }
-  if (!m.learned && (q.kind === "behavioural" || q.kind === "founder")) tries.push(() => pick("again", { x: act || firstWords }));
+  if (!m.learned && (q.kind === "behavioural" || q.kind === "founder")) tries.push(() => (en && !act ? !thread.types.has("again") && quote && pick("againAny", {}) : pick("again", { x: act || firstWords })));
   tries.push(() => pick("more", { x: firstWords }));
   for (const f of tries) { const r = f(); if (r) return r; }
   return done("exhausted");

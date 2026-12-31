@@ -34,10 +34,13 @@ follows up on what you actually said, and at the end shows you what to fix.
   in the other languages, the best voice your browser has is used.
 - **Natural turn-taking.** It knows when you've finished from your pauses, or you can talk at your own pace
   and press Done.
-- **Hears you better.** Common mishearings are fixed
-  ("B deck" → B.Tech, "post gress" → PostgreSQL). Its own voice is never taken for your answer. For English,
-  **accurate listening** is on by default on computers: a small speech model (Moonshine) runs on your device and writes out
-  each answer again. It downloads once, about 63 MB, and you can turn it off.
+- **Hears you better.** For English on computers, a speech model on your device writes out what you say
+  while you talk, and those are the words that count. A small one (Moonshine, about 63 MB) loads by itself.
+  Where Chrome or Edge can use the graphics chip, one button gets a stronger one (Cohere Transcribe 2 Nano,
+  about 370 MB). Common mishearings are fixed ("B deck" → B.Tech, "post gress" → PostgreSQL), and the
+  interviewer's own voice is never taken for your answer.
+- **Shows which microphone is listening.** Pick another one, test it for 5 seconds and play it back. If
+  earbuds disconnect mid-answer, the interview carries on with the next microphone.
 - **A report you can use.** Every question with its follow-ups, pace, filler words, missing numbers,
   structure, and a better way to say your weakest answer. History stays in your browser.
 - **Private by default.** No server and no account. The optional AI runs on your device (Chrome's built-in
@@ -60,7 +63,7 @@ flowchart LR
   PL --> LOOP
   subgraph LOOP["The conversation"]
     direction TB
-    TTS["Interviewer speaks<br/>Phonon on device for English<br/>or speechSynthesis"] --> L["You answer<br/>Web Speech recognition<br/>+ Moonshine on device for English"]
+    TTS["Interviewer speaks<br/>Phonon on device for English<br/>or speechSynthesis"] --> L["You answer<br/>Web Speech recognition<br/>+ a speech model on your device for English"]
     L --> C["convo.js<br/>what the reply means:<br/>answer · clarify · repeat · don't know"]
     C --> BR{"brain.js"}
     BR -->|"1"| RU["Rules"]
@@ -101,7 +104,7 @@ sequenceDiagram
 | `js/app.js` | screens, setup, the interview loop, turn-taking, the report |
 | `js/voice.js` | speech out (voice ranking, gender, sentence by sentence) and in (recognition, hints, corrections, echo filter) |
 | `js/natural.js`, `js/voice-worker.js` | the natural voice: Phonon 31M on WebGPU or WebAssembly, and its playback |
-| `js/accurate.js`, `js/speech-worker.js` | accurate listening: Moonshine base on WebAssembly |
+| `js/accurate.js`, `js/speech-worker.js` | accurate listening: Moonshine base on WebAssembly, or Cohere Transcribe 2 Nano on WebGPU |
 | `js/convo.js` | intents, follow-ups that quote you, when to move on, the "nothing invented" check |
 | `js/planner.js` | rounds, question pools, job and bucket questions |
 | `js/projects.js`, `js/resume.js` | resume reading (PDF, DOCX, text) and projects from headings only |
@@ -112,6 +115,17 @@ sequenceDiagram
 | `js/count.js` | anonymous visit counts (GoatCounter, no cookies) |
 
 Plain ES modules with no build step. Open `index.html` through any static server.
+
+## How well it hears
+
+Words wrong on 44 Common Voice clips of Indian-accented English from 44 people (456 words). "Far" is the same
+clips made quieter, with room echo and fan-like noise, to stand in for a laptop's microphone at arm's length.
+
+| | As recorded | Far |
+|---|---|---|
+| Chrome's own recogniser (`en-IN`) | 33% | 43% |
+| Moonshine base | 11% | 27% |
+| Cohere Transcribe 2 Nano | 10% | 11% |
 
 ## Privacy
 

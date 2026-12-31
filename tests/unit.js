@@ -1,5 +1,5 @@
 // Unit tests, run in a browser page (tests/unit.html). Results in window.results.
-import { intentOf, judge, next, newThread, norm, unknownNames, allowedNames, silenceNeeded, rephrase, langOf } from "../js/convo.js";
+import { yours, baseForm, thing, claimed, actions, intentOf, judge, next, newThread, norm, unknownNames, allowedNames, silenceNeeded, rephrase, langOf } from "../js/convo.js";
 import { fillers } from "../js/analyze.js";
 import { correct, bestAlt, joinNoDup, rankVoices, wantEdge, speakable, genderOf, voicesFor, biasable, echoOf, eduFix, EDU_TERMS } from "../js/voice.js";
 import { readText, parse } from "../js/resume.js";
@@ -7,7 +7,7 @@ import { extractProjects, nameOK } from "../js/projects.js";
 import { plan, checkResume } from "../js/planner.js";
 import { Brain } from "../js/brain.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_INTRO } from "../js/personas.js";
-import { cleanWhisper, looped, prepareAccurate, pushFrame, writeEarly, answerText, heardSoFar, takeMs, clearTake, accurateState, resetSlow } from "../js/accurate.js";
+import { cleanWhisper, looped, prepareAccurate, prepareBest, bestState, startTake, pauseTake, pushFrame, writeLive, writeEarly, answerText, heardSoFar, takeMs, clearTake, accurateState, resetSlow } from "../js/accurate.js";
 import { guessLocale, UI_EN } from "../js/ui.js";
 import { NATURAL, naturalFor, naturalKey, naturalOf, naturalState, prepareNatural, primeNatural, leadFor } from "../js/natural.js";
 import { speak, cancelSpeech, isSpeaking } from "../js/voice.js";
@@ -468,7 +468,7 @@ ok(bestAlt([{ transcript: "I wrote it in pie", confidence: 0.8 }, { transcript: 
 {
   // a stand-in for the model that reports how much audio it was given
   let slow = false, say = (n) => `piece${n}`; const runs = [];
-  window.__fakeWhisper = () => { const w = { postMessage(m) { if (m.type === "drop") return; if (m.type === "load") setTimeout(() => w.onmessage({ data: { type: "ready" } })); else { runs.push(m.audio.length); const n = runs.length; if (!slow) setTimeout(() => w.onmessage({ data: { type: "text", id: m.id, text: say(n) } })); } } }; return w; };
+  window.__fakeWhisper = () => { const w = { postMessage(m) { if (m.type === "drop" || m.type === "small") return; if (m.type === "best") return setTimeout(() => w.onmessage({ data: { type: "ready", model: "best" } })); if (m.type === "load") setTimeout(() => w.onmessage({ data: { type: "ready" } })); else { runs.push(m.audio.length); const n = runs.length; if (!slow) setTimeout(() => w.onmessage({ data: { type: "text", id: m.id, text: say(n) } })); } } }; return w; };
   prepareAccurate(); await new Promise((r) => setTimeout(r, 20));
   const F = 4096, talk = (sec, v = 0.2) => { let n = Math.round(sec * 16000 / F); while (n--) pushFrame(new Float32Array(F).fill(v)); };
   const quiet = (sec) => talk(sec, 0.001), total = () => runs.reduce((a, b) => a + b, 0) / 16000;
@@ -496,10 +496,30 @@ ok(bestAlt([{ transcript: "I wrote it in pie", confidence: 0.8 }, { transcript: 
   fresh(); talk(19); quiet(1); talk(0.6); ok((await answerText()) === "the long part", "a cough at the end doesn't lose the answer");
   say = (n) => (n === 1 ? "the long part" : null);
   fresh(); talk(19); quiet(1); talk(3); ok((await answerText()) === "", "a piece that failed leaves the live words in charge");
+  // the words shown while the person is still talking
+  say = (n) => `take${n}`;
+  startTake(new AudioContext().createMediaStreamDestination().stream); // live words only while listening
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  fresh(); talk(2); writeLive(); await settle();
+  ok(heardSoFar().text === "take1", "words show while the person is still talking", heardSoFar());
+  writeLive(); ok(runs.length === 1, "nothing new said: nothing written again", runs);
+  talk(2); writeLive(); ok(heardSoFar().text === "take1", "the last words stay on screen while more are written", heardSoFar());
+  writeLive(); ok(runs.length === 2, "one at a time", runs); await settle();
+  ok(heardSoFar().text === "take2", "then the longer version replaces them", heardSoFar());
+  quiet(1); writeEarly("x"); t = await answerText("x"); ok(t === "take2" && runs.length === 2, "the live words are the answer when nothing more is said", { t, runs });
+  startTake(new AudioContext().createMediaStreamDestination().stream);
+  fresh(); talk(2); writeLive(); talk(2); t = await answerText(); ok(t === "take2" && runs[1] > 3.5 * 16000, "words said after the last live version are kept", { t, runs });
+  startTake(new AudioContext().createMediaStreamDestination().stream);
+  fresh(); talk(7); writeLive(); await settle(); talk(2); quiet(0.6); ok(/^take1/.test(heardSoFar().text), "nothing disappears when a piece is cut", heardSoFar()); await settle();
+  pauseTake(); fresh(); talk(3); writeLive(); ok(!runs.length, "nothing is written while the interviewer talks", runs); clearTake();
   slow = true;
   fresh(); talk(3); ok((await answerText("", 30)) === "" && accurateState() === "ready", "one slow answer doesn't turn accurate listening off");
   fresh(); talk(3); await answerText("", 30); ok(accurateState() === "slow", "two slow answers in a row do");
   resetSlow(); ok(accurateState() === "ready", "a new interview tries again");
+  prepareBest(); await new Promise((r) => setTimeout(r, 30));
+  ok(bestState() === "ready", "the stronger model takes over when it is ready", bestState());
+  fresh(); talk(3); await answerText("", 30); fresh(); talk(3); await answerText("", 30);
+  ok(bestState() === "failed" && accurateState() === "ready", "too slow twice: back to the small model, still listening", [bestState(), accurateState()]);
 }
 
 // ---------- 17. a short resume: only a file is suspected of being a scan ----------
@@ -509,6 +529,27 @@ section("short resume");
   const said = (kind) => checkResume({ ...R, kind }).notes.map((n) => n.t).join(" ");
   ok(R.kind === "text" && !/scanned/.test(said("text")) && /Adding a project/.test(said("text")), "text from the builder gets the project tip, not the scan warning", said("text"));
   ok(/scanned/.test(said("pdf")), "a PDF with hardly any text still gets the scan warning");
+}
+
+// ---------- 18. cross-questions in plain English, about what was really said ----------
+section("quoting back");
+{
+  for (const [a, b, c, d] of [["wrote the refund queue myself", "wrote the refund queue yourself", "write the refund queue yourself", "the refund queue"], ["built the login page for my college", "built the login page for your college", "build the login page for your college", "the login page"], ["set up our CI pipeline", "set up your CI pipeline", "set up your CI pipeline", "your CI pipeline"]])
+    ok(yours(a) === b && yours(baseForm(a)) === c && yours(thing(a)) === d, `"${a}" turned round`, [yours(a), yours(baseForm(a)), yours(thing(a))]);
+  const verbs = { designed: "design", created: "create", changed: "change", fixed: "fix", decided: "decide", moved: "move", migrated: "migrate", automated: "automate", added: "add", cut: "cut", reduced: "reduce", improved: "improve", launched: "launch", shipped: "ship", implemented: "implement", optimized: "optimize", optimised: "optimise", refactored: "refactor", scaled: "scale", deployed: "deploy", tested: "test", handled: "handle", managed: "manage", started: "start", made: "make", used: "use", chose: "choose", picked: "pick", introduced: "introduce", replaced: "replace", split: "split", led: "lead", rewrote: "rewrite" };
+  for (const v in verbs) ok(baseForm(v + " it") === verbs[v] + " it", `base of "${v}"`, baseForm(v + " it"));
+  ok(claimed("I haven't used Kubernetes, but I have used Docker") === "I have used Docker" && claimed("I never worked on that.") === "" && claimed("I built it, but it was slow") === "I built it, but it was slow", "a no isn't quoted as something they did");
+  const all = (a, kind = "behavioural", who = "eng") => { const th = newThread({ q: "Tell me about a project", kind }, 0), asked = new Set(), got = []; for (let i = 0; i < 9; i++) { th.weak = 0; th.strong = false; const n = next(th, a, { lang: "en", style: "tough", persona: { kind: who }, resume: null, asked, timeLeft: 900, threadSecs: 5 }); if (n.action !== "probe") break; th.types.add(n.type); th.depth++; asked.add(norm(n.text)); got.push(n.text); } return got; };
+  for (const a of ["I wrote the refund queue myself. My teammate did the screens.", "I built the login page for my college and our team used it every day of the week.", "I chose Postgres because the data is relational and we needed transactions for the credits.", "I haven't used Kubernetes, but I have used Docker to run the service and I am learning it now.", "I disagreed with my mentor about using a queue. I showed him the numbers from a load test and he agreed to try it for one week.", "I never worked on that."])
+    for (const who of ["eng", "hr", "prod"]) for (const t of all(a, "behavioural", who)) {
+      ok(!/did you (wrote|built|chose|made|led|\w+ed)\b|to (wrote|built|chose|made|led)\b|\b(myself)\b|If (wrote|built|chose|made|led)\b/.test(t.replace(/"[^"]*"/g, "")), "good grammar", t);
+      ok(!/you [^"]*\bmy\b(?=[^"]*[.,?])(?![^"]*")/.test(t), "their \"my\" becomes \"your\" outside quotes", t);
+      ok(!/"[^"]*(haven't|never)[^"]*"/.test(t), "never asks for an example of something they said they haven't done", t);
+    }
+  const two = (a, b) => { const th = newThread({ q: "Tell me about a time you led", kind: "behavioural" }, 0), o = { lang: "en", style: "realistic", persona: { kind: "hr" }, resume: null, asked: new Set(), timeLeft: 900, threadSecs: 5 }; const x = next(th, a, o); th.types.add(x.type); th.depth++; return next(th, b, o); };
+  const dip = "I haven't used Kubernetes, but I have used Docker to run the service.";
+  for (const good of ["We measured it for two weeks and the average response time dropped from 900 to 250 milliseconds, mostly because of an index I added.", "I disagreed with my mentor about using a queue. I showed him the numbers from a load test and he agreed to try it for one week."]) ok(two(dip, good).action !== "hint", "a real answer in few words is never treated as being stuck", two(dip, good));
+  ok(two("It was fine.", "Yeah it was okay.").action === "hint", "two empty answers still get a hint", two("It was fine.", "Yeah it was okay."));
 }
 
 window.results = out;
