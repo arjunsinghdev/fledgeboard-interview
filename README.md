@@ -142,4 +142,8 @@ clips made quieter, with room echo and fan-like noise, to stand in for a laptop'
   `tests/parse.html` for the resume fixtures.
 - Deploy: `node deploy.mjs` (Firebase Hosting site `fledgeboard-interview`).
 
-Private source. © Arjun Singh.
+## License
+
+Copyright (c) 2026 Arjun Singh. The code is open source under the [GNU AGPL v3.0](LICENSE): you can use, change and share it, and if you run a changed version as a website you must offer its source to the people who use it. The Bricolage Grotesque font has its own licence, in [`assets/fonts/OFL.txt`](assets/fonts/OFL.txt). The speech and language models are downloaded from their publishers and keep their own licences.
+
+The job board this belongs to is [here](https://github.com/arjunsinghdev/fledgeboard).
