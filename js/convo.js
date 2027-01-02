@@ -30,7 +30,8 @@ export function langOf(t) {
   const deva = (s.match(/[\u0900-\u097F]/g) || []).length, latin = (s.match(/[A-Za-z\u00C0-\u017F]/g) || []).length;
   const other = (s.match(/[\u0980-\u0DFF\u0600-\u06FF]/g) || []).length;
   if (other > deva + latin) return "other";
-  if (deva > latin) return "hi";
+  // Hindi written with its English words in English ("मैंने React में dashboard बनाया") is still Hindi
+  if (deva > latin * 0.25) return "hi";
   // Spanish, Portuguese, French, German: their common words and spelling, against English's (doubled: it's
   // the language most answers mix in, for tech words)
   let best = "en", top = Math.max(2, enScore(s) * 2 - 1);

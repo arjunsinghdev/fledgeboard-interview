@@ -4,7 +4,7 @@ import { ROLES, ROUNDS, INDIA_ROUNDS, roleOf, roleName, plan, checkResume, jobSk
 import { report, asText, threads, wordCount } from "./analyze.js";
 import { canListen, canSpeak, loadVoices, onVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, voicesFor, speak, cancelSpeech, openMic, micLevel, micStream, micTrack, listMics, onMicGone, closeMic, Listener, localStatus, installLocal, correct } from "./voice.js";
 import { naturalFor, naturalKey, naturalOf, canNatural, naturalState, onNatural, prepareNatural, primeNatural, warmVoice } from "./natural.js";
-import { canAccurate, accurateState, onAccurate, prepareAccurate, canBest, bestState, bestProgress, prepareBest, onHeard, writeLive, writeEarly, answerText, heardSoFar, talkedAt, takeMs, startTake, pauseTake, clearTake, endTakes, primeTake, resetSlow } from "./accurate.js";
+import { canAccurate, hears, accurateState, onAccurate, prepareAccurate, canBest, bestState, bestProgress, prepareBest, onHeard, writeLive, writeEarly, answerText, heardSoFar, talkedAt, takeMs, startTake, pauseTake, clearTake, endTakes, primeTake, resetSlow } from "./accurate.js";
 import { Brain, builtIn, gpu, modelCached } from "./brain.js";
 import { mountPip, pipState } from "./pip.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_NAME, mountFace, faceState, faceWord, faceLevel } from "./personas.js";
@@ -406,6 +406,7 @@ function drawSets() {
 }
 async function drawSetup() {
   resetSlow(); // a new interview tries accurate listening again
+  if (setupReady && st.accurate && canListen && !talking) startModels(); // the last interview may have ended in another language
   $("setup-back").onclick = () => (location.hash = st.resume ? "#/check" : "#/");
   if (!setupReady) {
     setupReady = true;
@@ -498,8 +499,8 @@ onNatural((s, p) => {
   naturalNote();
 });
 // on-device speech recognition, where the browser offers it
-// accurate listening: a speech model on this device rewrites each English answer from its audio
-const accurateOn = () => st.accurate && canAccurate() && S && S.lang === "en";
+// accurate listening: a speech model on this device rewrites each English or Hindi answer from its audio
+const accurateOn = () => st.accurate && canAccurate() && S && hears(S.lang);
 let accurateProgress = 0, bestOK = false;
 canBest().then((v) => { bestOK = v && !lightData(); accurateNote(); });
 // what to say about the stronger model, or "" when it isn't in play
@@ -517,11 +518,11 @@ function bestNote() {
 function accurateNote() {
   bestNote();
   // next to the start button: worth waiting for, so it can't be tucked away
-  const side = $("acc-side"), on = st.accurate && st.lang === "en" && canListen && canAccurate() && accurateState() !== "off";
+  const side = $("acc-side"), on = st.accurate && hears(st.lang) && canListen && canAccurate() && accurateState() !== "off";
   side.hidden = !on;
   // the percentage is for the eye only: read out, it would talk over the form
-  side.setAttribute("aria-live", accurateState() === "loading" || bestState() === "loading" ? "off" : "polite");
-  const say = !on ? "" : accurateState() === "ready" && bestSay() ? bestSay() : accurateState() === "ready" ? ui("accurateReady") : accurateState() === "loading" ? ui("accurateLoading", { n: Math.round(accurateProgress * 100) }) : ui(accurateState() === "slow" ? "accurateSlow" : "accurateFailed");
+  side.setAttribute("aria-live", accurateState() === "loading" || (st.lang === "en" && bestState() === "loading") ? "off" : "polite");
+  const say = !on ? "" : accurateState() === "ready" && st.lang === "en" && bestSay() ? bestSay() : accurateState() === "ready" ? ui("accurateReady") : accurateState() === "loading" ? ui("accurateLoading", { n: Math.round(accurateProgress * 100) }) : ui(accurateState() === "slow" ? "accurateSlow" : "accurateFailed");
   if (side.textContent !== say) side.textContent = say;
   const t = $("acc-t"); if (!t) return;
   const s = accurateState();
@@ -531,7 +532,7 @@ onAccurate((s, p) => { accurateProgress = p; accurateNote(); });
 async function recOptions() {
   const box = $("rec-opts"); box.textContent = ""; accurateNote();
   if (!canListen) return;
-  if (st.lang === "en" && canAccurate()) {
+  if (hears(st.lang) && canAccurate()) {
     const lab = el("label", "check"), cb = el("input"); cb.type = "checkbox"; cb.id = "accurate"; cb.checked = st.accurate;
     lab.append(cb, " " + ui("accurateLabel"));
     const t = el("p", "fine"); t.id = "acc-t";
@@ -549,7 +550,7 @@ async function recOptions() {
   }
 }
 // the small model always; the stronger one too, once the person has asked for it
-function startModels() { prepareAccurate(); if (st.best) canBest().then((v) => { if (v && st.accurate) prepareBest(); }); }
+function startModels(lang = st.lang) { if (!hears(lang)) return; prepareAccurate(lang); if (st.best && lang === "en") canBest().then((v) => { if (v && st.accurate && (S && talking ? S.lang : st.lang) === "en") prepareBest(); }); }
 // the parts of the microphone card that only make sense once it is allowed
 {
   const pick = el("select", "select"), play = el("audio"), ears = el("div", "ears"), t = el("p", "fine"), get = el("button", "btn btn--ghost");
@@ -624,7 +625,8 @@ function micHelp(err) {
 }
 // a 5-second check: the level, the words heard, and the sound itself to play back
 async function micCheck() {
-  const b = $("mic-test"), heard = $("heard"), play = $("mic-play"), own = st.lang === "en" && st.accurate && canAccurate();
+  if (st.accurate) startModels();
+  const b = $("mic-test"), heard = $("heard"), play = $("mic-play"), own = hears(st.lang) && st.accurate && canAccurate();
   // the interview uses the same recorder, so it can't start in the middle of the test
   const busy = (on) => { b.disabled = $("start").disabled = on; $("mic-pick").disabled = on || $("mic-pick").options.length < 2; };
   busy(true); heard.hidden = false; play.hidden = true; heard.textContent = ui("saySomething");
@@ -797,7 +799,7 @@ async function startInterview() {
   countEvent("interview-started"); countEvent("language-" + st.lang);
   $("ui-lang").disabled = true;
   if (naturalOf(st.voice)) primeNatural();
-  if (st.accurate && st.lang === "en") { startModels(); primeTake(); resetSlow(); }
+  if (st.accurate && hears(st.lang)) { startModels(); primeTake(); resetSlow(); }
   if (talking || starting) return;
   starting = true;
   try { await begin(); } finally { starting = false; }
@@ -1191,7 +1193,7 @@ async function handle({ intent, text, spokeMs, my }) {
   const d = langOf(text);
   let pre = "";
   if (d !== S.lang && ["en", "hinglish", "hi"].includes(d) && wordCount(text) >= 6 && (d === "hi" || S.lang === "hi" || hinglishStrong(text))) {
-    S.lang = d; await st.brain.configure({ style: S.style, lang: d, persona: p }); pre = line("switched", d);
+    S.lang = d; if (st.accurate) { startModels(d); primeTake(); } await st.brain.configure({ style: S.style, lang: d, persona: p }); pre = line("switched", d);
   }
   // the same answer as before, word for word: say so once, then move on
   const said = norm(text);
