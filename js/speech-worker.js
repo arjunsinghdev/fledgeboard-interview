@@ -85,33 +85,40 @@ async function small(lang, audio) {
 }
 
 // ---------- the stronger model ----------
-async function open() {
-  const { pipeline, env } = await import(LIB), sizes = {};
+let stop = null; // ends a download of it that is no longer wanted
+async function open(signal) {
+  const { pipeline, env } = await import(LIB), sizes = {}, ALL = 3.7e8; let got = 0;
   env.allowLocalModels = false;
+  env.fetch = (url, how) => fetch(url, { ...how, signal });
   const progress_callback = (p) => {
     if (p.status !== "progress" || !p.total) return;
     sizes[p.file] = [p.loaded, p.total];
     let a = 0, b = 0; for (const k in sizes) { a += sizes[k][0]; b += sizes[k][1]; }
-    self.postMessage({ type: "progress", model: "best", p: b ? a / b : 0 });
+    got = a;
+    self.postMessage({ type: "progress", model: "best", p: Math.min(1, a / Math.max(b, ALL)) }); // the small files come first
   };
-  const next = await pipeline("automatic-speech-recognition", BEST.id, { ...BEST.how, progress_callback });
+  // failing with everything here means this computer can't run it, which isn't the same as a lost connection
+  const next = await pipeline("automatic-speech-recognition", BEST.id, { ...BEST.how, progress_callback }).catch((e) => { throw Object.assign(new Error(why(e)), { ran: got >= ALL }); });
   // two short runs, of different lengths, so the first real answer isn't the slow one and a graphics
   // chip that gives up does it here
   try { for (const s of [1, 3]) await next(new Float32Array(16000 * s), { max_new_tokens: 8, ...BEST.ask }); }
-  catch (e) { close(next); throw e; }
+  catch (e) { close(next); throw Object.assign(new Error(why(e)), { ran: true }); }
   return next;
 }
 const close = (m) => { try { const p = m && m.dispose && m.dispose(); if (p && p.catch) p.catch(() => {}); } catch (e) {} };
 async function best() {
+  if (stop) stop.abort();
+  const me = stop = new AbortController(), gone = () => me.signal.aborted;
   let err;
   for (let i = 0; i < 2; i++) {
     try {
-      const next = await open();
+      const next = await open(me.signal);
+      if (gone()) return close(next);
       // changes models between two clips, never during one
-      return queue = queue.then(() => { asr = next; self.postMessage({ type: "ready", model: "best", lang: "en" }); });
-    } catch (e) { err = e; }
+      return queue = queue.then(() => { if (gone()) return close(next); asr = next; self.postMessage({ type: "ready", model: "best", lang: "en" }); });
+    } catch (e) { if (gone()) return; err = e; }
   }
-  self.postMessage({ type: "nobest", error: why(err) });
+  self.postMessage({ type: "nobest", error: why(err), ran: !!(err && err.ran) });
 }
 async function strong(audio) {
   // the cap stops a model that gets stuck repeating one word; speech is about 4 tokens a second
@@ -146,7 +153,7 @@ self.onmessage = (e) => {
   const m = e.data || {};
   if (m.type === "load") pack(m.lang).then(() => { self.postMessage({ type: "ready", lang: m.lang }); tidy(); }).catch((x) => self.postMessage({ type: "failed", lang: m.lang, error: why(x) }));
   else if (m.type === "best") best();
-  else if (m.type === "small") queue = queue.then(() => { close(asr); asr = null; });
+  else if (m.type === "small") { if (stop) stop.abort(); queue = queue.then(() => { close(asr); asr = null; }); }
   else if (m.type === "drop") dropped.add(m.id);
   // one at a time: the models can't run twice at once
   else if (m.type === "run") queue = queue.then(() => run(m));
