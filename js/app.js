@@ -4,7 +4,7 @@ import { ROLES, ROUNDS, INDIA_ROUNDS, roleOf, roleName, plan, checkResume, jobSk
 import { report, asText, threads, wordCount } from "./analyze.js";
 import { canListen, canSpeak, loadVoices, onVoices, allVoices, rankVoices, wantEdge, isEdge, isNatural, genderOf, voicesFor, speak, cancelSpeech, openMic, micLevel, micStream, micTrack, listMics, onMicGone, closeMic, Listener, localStatus, installLocal, correct } from "./voice.js";
 import { naturalFor, naturalKey, naturalOf, canNatural, naturalState, onNatural, prepareNatural, primeNatural, warmVoice } from "./natural.js";
-import { canAccurate, hears, accurateState, onAccurate, prepareAccurate, canBest, bestState, bestProgress, prepareBest, onHeard, writeLive, writeEarly, answerText, heardSoFar, talkedAt, takeMs, startTake, pauseTake, clearTake, endTakes, primeTake, resetSlow } from "./accurate.js";
+import { canAccurate, hears, accurateState, onAccurate, prepareAccurate, canBest, bestState, bestProgress, prepareBest, stopBest, haveBest, roomForBest, bestUnfit, onHeard, writeLive, writeEarly, answerText, heardSoFar, talkedAt, takeMs, startTake, pauseTake, clearTake, endTakes, primeTake, resetSlow } from "./accurate.js";
 import { Brain, builtIn, gpu, modelCached } from "./brain.js";
 import { mountPip, pipState } from "./pip.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_NAME, mountFace, faceState, faceWord, faceLevel } from "./personas.js";
@@ -26,7 +26,7 @@ const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 // the speech model is a 63 MB download: not by default on a phone or with data saving on
 function lightData() { return !!(navigator.connection && navigator.connection.saveData) || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); } // an iPad calls itself a Mac
 const st = {
-  resume: null, job: null, bucket: null, minutes: store.pref("minutes", 30), style: store.pref("style", "realistic"), pace: store.pref("pace", "auto"), review: store.pref("review", false), accurate: store.pref("accurate", !lightData()), best: store.pref("best", false), mic: store.pref("mic", ""),
+  resume: null, job: null, bucket: null, minutes: store.pref("minutes", 30), style: store.pref("style", "realistic"), pace: store.pref("pace", "auto"), review: store.pref("review", false), accurate: store.pref("accurate", !lightData()), best: store.pref("best", null), mic: store.pref("mic", ""),
   natural: store.pref("natural", !lightData()), // the interviewer's natural voice, a download too
   lang: store.pref("lang", null), region: store.pref("region", null), locale: store.pref("locale", null), persona: store.pref("persona", null), round: store.pref("round", "auto"), voice: "", voicePicked: false,
   micOK: false, cam: false, brain: new Brain(), localRec: false
@@ -88,6 +88,7 @@ function route() {
   if (name === "check") {
     drawCheck();
     if (st.natural && st.lang === "en") prepareNatural(); // a head start, while they look over the resume
+    if (st.accurate && canListen) startModels();
   }
   if (name === "setup") drawSetup();
   if (name === "report") drawReport(arg);
@@ -373,7 +374,7 @@ function fillRounds() {
 function setLang(v, manual) {
   if (!LANGS[v]) return;
   if (talking) { $("ui-lang").value = st.lang; return; }
-  st.lang = v; setLexLang(v);
+  st.lang = v; setLexLang(v); dropBest();
   if (manual) store.setPref("lang", v);
   // Hindi and Hinglish bring the Indian interviewers, the European languages the international ones
   const mine = store.pref("regionMine", null) || guess.region;
@@ -496,24 +497,39 @@ onNatural((s, p) => {
   // never change the voice mid-interview
   if (s === "slow" && setupReady && !talking && !starting) { st.voicePicked = false; fillVoices(); }
   else if (s === "ready") warmVoice(st.voice);
-  naturalNote();
+  naturalNote(); wantBest();
 });
 // on-device speech recognition, where the browser offers it
 // accurate listening: a speech model on this device rewrites each English or Hindi answer from its audio
 const accurateOn = () => st.accurate && canAccurate() && S && hears(S.lang);
 let accurateProgress = 0, bestOK = false;
-canBest().then((v) => { bestOK = v && !lightData(); accurateNote(); });
+canBest().then((v) => { bestOK = v && !lightData(); accurateNote(); wantBest(); });
+// English is heard best by the stronger model, so a computer that can run it gets it unasked (st.best: null),
+// unless the person stopped it or it couldn't keep up here (false). An unasked download waits for the small
+// model and the voice, which are what an interview can start with, and isn't begun during an interview.
+let asking = false;
+const wantsBest = () => bestOK && bestState() === "off" && st.best !== false && st.accurate && canListen && (talking && S ? S.lang : st.lang) === "en";
+async function wantBest() {
+  if (asking || !wantsBest()) return;
+  asking = true;
+  try {
+    const free = () => setupReady && !talking && !starting && accurateState() !== "loading" && naturalState() !== "loading";
+    if ((st.best || await haveBest() || (free() && await roomForBest() && free())) && wantsBest()) prepareBest();
+  } finally { asking = false; }
+}
+// not wanted now: the language changed, or accurate listening was turned off
+function dropBest() { if (bestState() === "loading" && !(st.accurate && st.lang === "en")) stopBest(); }
 // what to say about the stronger model, or "" when it isn't in play
 const bestSay = () => { const b = bestState(), n = Math.round(bestProgress() * 100); return b === "ready" ? ui("bestReady") : b === "loading" ? (n >= 100 || !n ? ui("bestStarting") : ui("bestLoading", { n })) : b === "failed" ? ui("bestFailed") : ""; };
 // under the microphone: the stronger model, offered once the microphone works
 function bestNote() {
   const box = $("ears"), b = bestState();
   if (!box) return;
-  box.hidden = !(bestOK && st.micOK && st.accurate && st.lang === "en" && canListen);
+  box.hidden = !(bestOK && (st.micOK || b === "loading") && st.accurate && st.lang === "en" && canListen);
   const say = bestSay() || ui("bestWhy");
   if ($("ears-t").textContent !== say) $("ears-t").textContent = say;
-  $("ears-get").hidden = b === "loading" || b === "ready";
-  $("ears-get").textContent = b === "failed" ? ui("tryAgain") : ui("bestGet");
+  $("ears-get").hidden = b === "ready" || (b === "loading" && bestProgress() >= 1);
+  $("ears-get").textContent = b === "loading" ? ui("bestStop") : b === "failed" ? ui("tryAgain") : ui("bestGet");
 }
 function accurateNote() {
   bestNote();
@@ -528,7 +544,11 @@ function accurateNote() {
   const s = accurateState();
   t.textContent = !st.accurate ? ui("accurateWhy") : s === "ready" ? ui("accurateReady") : s === "slow" ? ui("accurateSlow") : s === "failed" ? ui("accurateFailed") : s === "loading" ? ui("accurateLoading", { n: Math.round(accurateProgress * 100) }) : ui("accurateWhy");
 }
-onAccurate((s, p) => { accurateProgress = p; accurateNote(); });
+onAccurate((s, p) => {
+  accurateProgress = p; accurateNote();
+  if (bestUnfit() && st.best !== false) { st.best = false; store.setPref("best", false); } // not tried again on every visit; the button still offers it
+  wantBest();
+});
 async function recOptions() {
   const box = $("rec-opts"); box.textContent = ""; accurateNote();
   if (!canListen) return;
@@ -536,7 +556,7 @@ async function recOptions() {
     const lab = el("label", "check"), cb = el("input"); cb.type = "checkbox"; cb.id = "accurate"; cb.checked = st.accurate;
     lab.append(cb, " " + ui("accurateLabel"));
     const t = el("p", "fine"); t.id = "acc-t";
-    cb.addEventListener("change", () => { st.accurate = cb.checked; store.setPref("accurate", st.accurate); if (st.accurate) startModels(); accurateNote(); });
+    cb.addEventListener("change", () => { st.accurate = cb.checked; store.setPref("accurate", st.accurate); if (st.accurate) startModels(); dropBest(); accurateNote(); });
     box.append(lab, t); accurateNote();
     if (st.accurate) startModels();
   }
@@ -549,8 +569,8 @@ async function recOptions() {
     box.appendChild(b);
   }
 }
-// the small model always; the stronger one too, once the person has asked for it
-function startModels(lang = st.lang) { if (!hears(lang)) return; prepareAccurate(lang); if (st.best && lang === "en") canBest().then((v) => { if (v && st.accurate && (S && talking ? S.lang : st.lang) === "en") prepareBest(); }); }
+// the small model always; the stronger one follows it
+function startModels(lang = st.lang) { if (!hears(lang)) return; prepareAccurate(lang); wantBest(); }
 // the parts of the microphone card that only make sense once it is allowed
 {
   const pick = el("select", "select"), play = el("audio"), ears = el("div", "ears"), t = el("p", "fine"), get = el("button", "btn btn--ghost");
@@ -558,7 +578,7 @@ function startModels(lang = st.lang) { if (!hears(lang)) return; prepareAccurate
   play.controls = true; pick.hidden = play.hidden = ears.hidden = true;
   t.setAttribute("role", "status"); ears.append(t, get);
   $("heard").after(play, pick, ears);
-  get.addEventListener("click", () => { st.best = true; store.setPref("best", true); prepareBest(); accurateNote(); });
+  get.addEventListener("click", () => { st.best = bestState() !== "loading"; store.setPref("best", st.best); if (st.best) prepareBest(); else stopBest(); accurateNote(); });
   pick.addEventListener("change", async () => { st.mic = pick.value; store.setPref("mic", st.mic); st.micOK = false; closeMic(); play.hidden = true; $("heard").hidden = true; await askMic(); });
   if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener("devicechange", () => { if (st.micOK) fillMics(); });
 }

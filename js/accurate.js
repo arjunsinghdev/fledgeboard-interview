@@ -21,16 +21,34 @@ export const bestProgress = () => bestP;
 export function canBest() {
   return gpuOK = gpuOK || (async () => {
     if (!canAccurate() || !navigator.gpu || (navigator.deviceMemory || 8) < 8) return false;
-    try { const a = await navigator.gpu.requestAdapter(); return !!a && a.features.has("shader-f16"); } catch (e) { return false; }
+    try { const a = await navigator.gpu.requestAdapter(); return !!a && a.features.has("shader-f16") && !(a.info && a.info.isFallbackAdapter); } catch (e) { return false; }
   })();
 }
 // starts the stronger model's one-time download, or its load from the browser's cache
 export function prepareBest() {
   prepareAccurate("en");
   if (!worker || best === "loading" || best === "ready") return;
-  best = "loading"; bestP = 0; emit();
+  best = "loading"; bestP = 0; unfit = false; emit();
   worker.postMessage({ type: "best" });
 }
+// stops the download, or puts the small model back
+export function stopBest() {
+  if (best !== "loading" && best !== "ready") return;
+  best = "off"; bestP = 0; if (worker) worker.postMessage({ type: "small" }); emit();
+}
+// whether fetching the stronger model without being asked is fair: a good connection that isn't a phone's, and room to keep it
+export async function roomForBest() {
+  const c = navigator.connection;
+  if (c && (c.saveData || c.type === "cellular" || (c.effectiveType && c.effectiveType !== "4g") || (c.downlink && c.downlink < 1.5))) return false;
+  try { const e = await navigator.storage.estimate(); return e.quota - e.usage > 1.5e9; } catch (e) { return false; }
+}
+// already downloaded: starting it costs nothing but a moment
+export async function haveBest() {
+  try { return (await (await caches.open("transformers-cache")).keys()).some((k) => /cohere-transcribe-2\.0-nano-ONNX.*encoder_model_q4f16\.onnx_data/.test(k.url)); } catch (e) { return false; }
+}
+// it ran here and couldn't keep up, or lost the graphics chip: not a download that failed
+let unfit = false;
+export const bestUnfit = () => unfit;
 // a new interview gives a slow device another chance
 export function resetSlow() { strikes = 0; others.forEach((v, l) => { if (v[0] === "slow") others.set(l, ["ready", 1]); }); if (state === "slow") { state = "ready"; emit(); } }
 export function onAccurate(f) { listeners.add(f); return () => listeners.delete(f); }
@@ -53,9 +71,9 @@ export function prepareAccurate(l = "en") {
     catch (e) { state = "failed"; emit(); return; }
     worker.onmessage = (e) => {
       const m = e.data || {}, of = m.lang || "en";
-      if (m.type === "progress") { if (m.model === "best") { bestP = m.p; emit(); } else if (of !== lang) { if ((others.get(of) || [])[0] === "loading") others.set(of, ["loading", m.p]); } else if (state === "loading") { progress = m.p; emit(); } }
-      else if (m.type === "ready") { if (m.model === "best") best = "ready"; if (of === lang) speed = 0.3; mark(of, "ready", 1); }
-      else if (m.type === "nobest" || m.type === "lost") { best = "failed"; console.warn("[listening] the stronger model stopped:", m.error); emit(); }
+      if (m.type === "progress") { if (m.model === "best") { if (best === "loading") { bestP = m.p; emit(); } } else if (of !== lang) { if ((others.get(of) || [])[0] === "loading") others.set(of, ["loading", m.p]); } else if (state === "loading") { progress = m.p; emit(); } }
+      else if (m.type === "ready") { if (m.model === "best") { if (best !== "loading") return; best = "ready"; } if (of === lang) speed = 0.3; mark(of, "ready", 1); }
+      else if (m.type === "nobest" || m.type === "lost") { if (best === "off") return; best = "failed"; if (m.type === "lost" || m.ran) unfit = true; console.warn("[listening] the stronger model stopped:", m.error); emit(); }
       // the stronger model doesn't need the small one
       else if (m.type === "failed") { console.warn("[listening] the model didn't load:", m.error); if (of !== "en" || best !== "ready") mark(of, "failed", 0); }
       else if (m.type === "text" && pending.has(m.id)) { if (m.ms > 0) times.set(m.id, m.ms); pending.get(m.id)(m.text == null ? null : String(m.text)); pending.delete(m.id); }
@@ -185,7 +203,7 @@ export async function answerText(words = "", ms = 12000) {
     mine.forEach(drop);
     if (++strikes >= 2 && state === "ready") {
       // the stronger model is too much for this device: the small one may not be
-      if (best === "ready" && lang === "en") { best = "failed"; strikes = 0; worker.postMessage({ type: "small" }); } else state = "slow";
+      if (best === "ready" && lang === "en") { best = "failed"; unfit = true; strikes = 0; worker.postMessage({ type: "small" }); } else state = "slow";
       emit();
     }
     return "";

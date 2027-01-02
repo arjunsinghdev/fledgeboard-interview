@@ -7,7 +7,7 @@ import { extractProjects, nameOK } from "../js/projects.js";
 import { plan, checkResume } from "../js/planner.js";
 import { Brain } from "../js/brain.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_INTRO } from "../js/personas.js";
-import { cleanWhisper, looped, hears, prepareAccurate, prepareBest, bestState, startTake, pauseTake, pushFrame, writeLive, writeEarly, answerText, heardSoFar, takeMs, clearTake, accurateState, resetSlow } from "../js/accurate.js";
+import { cleanWhisper, looped, hears, prepareAccurate, prepareBest, stopBest, bestUnfit, roomForBest, bestState, startTake, pauseTake, pushFrame, writeLive, writeEarly, answerText, heardSoFar, takeMs, clearTake, accurateState, resetSlow } from "../js/accurate.js";
 import { guessLocale, UI_EN } from "../js/ui.js";
 import { NATURAL, naturalFor, naturalKey, naturalOf, naturalState, prepareNatural, primeNatural, leadFor } from "../js/natural.js";
 import { speak, cancelSpeech, isSpeaking } from "../js/voice.js";
@@ -528,6 +528,9 @@ ok(bestAlt([{ transcript: "I wrote it in pie", confidence: 0.8 }, { transcript: 
   ok(bestState() === "ready", "the stronger model takes over when it is ready", bestState());
   fresh(); talk(3); await answerText("", 30); fresh(); talk(3); await answerText("", 30);
   ok(bestState() === "failed" && accurateState() === "ready", "too slow twice: back to the small model, still listening", [bestState(), accurateState()]);
+  ok(bestUnfit(), "a computer that couldn't keep up is remembered");
+  prepareBest(); ok(!bestUnfit(), "asking for it again gives it a fresh start"); stopBest(); await settle(); ok(bestState() === "off" && accurateState() === "ready", "stopping the download keeps the small model, and a late arrival is ignored", [bestState(), accurateState()]);
+  ok(typeof (await roomForBest()) === "boolean", "the connection and storage check answers");
   // Hindi has its own model; each language keeps its own state
   slow = false; say = (n) => `take${n}`;
   ok(hears("en") && hears("hi") && !hears("hinglish") && !hears("es"), "accurate listening is for English and Hindi");

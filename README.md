@@ -36,8 +36,9 @@ follows up on what you actually said, and at the end shows you what to fix.
   and press Done.
 - **Hears you better.** For English and Hindi on computers, a speech model on your device writes out what you say
   while you talk, and those are the words that count. A small one (TinyASR, by Telegram, 32 to 36 MB a language) loads by itself.
-  For English, where Chrome or Edge can use the graphics chip, one button gets a stronger one (Cohere Transcribe 2 Nano,
-  about 370 MB). Common mishearings are fixed ("B deck" → B.Tech, "post gress" → PostgreSQL), and the
+  For English, where Chrome or Edge can use the graphics chip, a stronger one (Cohere Transcribe 2 Nano, about
+  370 MB) follows by itself and takes over when ready. You can stop it, and it isn't fetched unasked on a phone, a
+  slow or mobile connection, or a computer short of space. Common mishearings are fixed ("B deck" → B.Tech, "post gress" → PostgreSQL), and the
   interviewer's own voice is never taken for your answer.
 - **Shows which microphone is listening.** Pick another one, test it for 5 seconds and play it back. If
   earbuds disconnect mid-answer, the interview carries on with the next microphone.
