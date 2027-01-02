@@ -350,12 +350,19 @@ function paintPersona() {
   $("who-name").textContent = p.name; $("who-role").textContent = pText(p, "role", st.lang);
   $("who-blurb").textContent = pText(p, "blurb", st.lang);
 }
+// Done is the way on at your own pace and when typing. When the interviewer replies by itself it is only a
+// shortcut, so it looks like one. needed: listening has failed, so it must be pressed after all.
+function doneLook(needed = false) {
+  const b = $("t-done"), theirs = phase === "speaking", quiet = theirs || (st.pace === "auto" && !typed && !needed && phase !== "paused");
+  b.classList.toggle("btn--big", !quiet); b.classList.toggle("btn--ghost", quiet); b.classList.toggle("is-prominent", needed);
+  b.textContent = phase === "paused" ? ui("resume") : theirs ? ui("cutIn") : quiet ? ui("replyNow") : ui("done");
+}
 function setPace(v) {
   st.pace = v === "own" ? "own" : "auto"; store.setPref("pace", st.pace);
   if (setPaceSeg) setPaceSeg(st.pace);
-  $("t-pace").textContent = st.pace === "auto" ? ui("naturalShort") : ui("ownShort");
+  $("t-pace").textContent = st.pace === "auto" ? ui("chipAuto") : ui("chipOwn");
   $("t-pace").title = st.pace === "auto" ? ui("paceTitleAuto") : ui("paceTitleOwn");
-  hideCue();
+  hideCue(); doneLook();
   if (talking && phase === "listening") setState(typed ? "idle" : "listening", listenLabel());
 }
 // Europe: a recruiter screen also asks about notice period, work permit and languages
@@ -760,7 +767,7 @@ function drawPlan() {
     : ui("planRound", { x: ui("round_" + rnd), n: st.minutes }) + (np ? " " + (np > 1 ? ui("planProjects", { n: np }) : ui("planProject")) : st.resume ? " " + ui("planFromCv") : "") + (co && !st.job ? " " + ui("planFor", { x: co }) : "");
   $("plan").textContent = first;
   // what the closed "More options" is set to
-  $("more-now").textContent = [ui(st.region === "india" ? "setIndia" : "setIntl"), ui(st.style), ui(st.pace === "own" ? "ownShort" : "naturalShort"), st.round !== "auto" && ui("round_" + st.round), st.review && ui("reviewEach").trim()].filter(Boolean).join(" · ");
+  $("more-now").textContent = [ui(st.region === "india" ? "setIndia" : "setIntl"), ui(st.style), st.round !== "auto" && ui("round_" + st.round), st.review && ui("reviewEach").trim()].filter(Boolean).join(" · ");
   // what this interview will cover
   const cov = $("cover");
   cov.hidden = !bk;
@@ -901,11 +908,11 @@ function setMode(type) {
   $("t-said").hidden = type;
   $("t-mode").textContent = type ? ui("speakInstead") : ui("typeInstead");
   $("t-mode").hidden = type && !(canListen && (st.micOK || micLost));
-  hideCue();
+  hideCue(); doneLook();
   if (type) { stopListening(); pauseTake(); if (phase === "listening") { setState("idle", listenLabel()); setTimeout(() => $("t-type").focus(), 50); } }
   else if (phase === "listening") listen();
 }
-function setState(s, label) { faceState(face(), s); $("t-state").textContent = label; if (s !== "listening") faceLevel(face(), 0); }
+function setState(s, label) { faceState(face(), s); $("t-state").textContent = label; if (s !== "listening") faceLevel(face(), 0); doneLook(); }
 const persp = (s) => forPersona(s, S.lang, persona());
 function listenLabel() {
   if (timeUpShown) return ui("timeUpState");
@@ -929,7 +936,7 @@ async function speakThen(text, { show, kind = "follow", ackText = "", count } = 
   $("t-q").textContent = show || text;
   shownAs = ""; $("t-said").textContent = ""; $("t-said").appendChild(el("span", "said__ph", ui("answerHere")));
   $("t-type").value = "";
-  $("t-done").disabled = false; $("t-done").classList.remove("is-prominent"); // pressing it while it talks interrupts
+  $("t-done").disabled = false; doneLook(); // pressing it while it talks interrupts
   setState("talking", ui("speaking"));
   S.turns.push({ who: "them", text: show || text, ack: ackText, kind });
   st.brain.remember(persona().name, full);
@@ -1042,7 +1049,7 @@ function endTick() {
   if (!listener || !listener.on) {
     revived = revived.filter((t) => now - t < 30000);
     if (revived.length < 3) { revived.push(now); listen(listener ? { text: listener.text(), ms: listener.spokeMs() } : null); }
-    else { $("t-done").classList.add("is-prominent"); $("t-state").textContent = ui("tapDone"); }
+    else { doneLook(true); $("t-state").textContent = ui("tapDone"); }
     return;
   }
   // two sets of ears: the browser's words, and the model's own (it writes a piece every 8-20 s), so a
@@ -1102,7 +1109,7 @@ async function finishAnswer(skip, auto) {
   let text = "", spokeMs = 0;
   if (typed) text = $("t-type").value.trim();
   else if (listener) { spokeMs = listener.spokeMs(); text = listener.text(); }
-  $("t-done").disabled = true; $("t-done").classList.remove("is-prominent");
+  $("t-done").disabled = true; doneLook();
   if (skip) { stopListening(); pauseTake(); clearTake(); return handle({ intent: "skip", text: "", spokeMs, my }); }
   setState("thinking", auto ? ui("gotItShort") : ui("thinking"));
   // after an automatic end the mic stays open a moment: more words merge into the same answer
@@ -1266,7 +1273,7 @@ const didAnswer = () => thread.turns.some((t) => t.a && !t.dontKnow);
 const hinglishStrong = (t) => (t.match(/\b(hai|hain|tha|thi|kiya|kiye|maine|mujhe|mera|meri|humne|nahi|kyunki|isliye|toh|bahut|wala|wali|liye|mein)\b/gi) || []).length >= 4;
 function contextLine() {
   const p = persona(), lang = S.lang;
-  return say("context", lang, { role: S.roleName || w("thisRole", lang), at: S.company ? say("at", lang, { company: S.company }) : "" }, p.gender === "m");
+  return say("context", lang, { role: S.roleName || w("thisRole", lang), at: S.company ? say("at", lang, { company: S.company }) : "" }, p.gender === "m") + (st.pace === "auto" && !typed ? " " + say("handsFree", lang) : "");
 }
 // a project from the resume that comes up and wasn't planned opens a new thread
 function maybeNewThread(text) {
@@ -1307,11 +1314,11 @@ function pauseNow() {
   const t = line("paused", S.lang);
   $("t-ack").textContent = t;
   if (canSpeak) speak(t, { voiceName: st.voice, gender: PERSONAS[st.persona].gender, lang: S.lang });
-  $("t-done").textContent = ui("resume"); $("t-done").disabled = false;
+  doneLook(); $("t-done").disabled = false;
 }
 function done() {
   if (!talking) return;
-  if (phase === "paused") { $("t-done").textContent = ui("done"); return speakThen(cur.q, { kind: "repeat" }); }
+  if (phase === "paused") { return speakThen(cur.q, { kind: "repeat" }); }
   if (phase === "speaking") { if (performance.now() - speakAt > 800) interrupt(); return; }
   finishAnswer();
 }
@@ -1319,7 +1326,7 @@ $("t-done").addEventListener("click", done);
 $("t-pace").addEventListener("click", () => setPace(st.pace === "auto" ? "own" : "auto"));
 $("t-skip").addEventListener("click", () => {
   if (phase === "speaking") { turnId++; cancelSpeech(); stopBarge(); phase = "listening"; }
-  if (phase === "paused") { phase = "listening"; $("t-done").textContent = ui("done"); }
+  if (phase === "paused") { phase = "listening"; doneLook(); }
   finishAnswer(true);
 });
 // only while it's your turn: the words so far and their timing are kept
@@ -1367,7 +1374,7 @@ async function endInterview(silent) {
     if (text && intentOf(text) === "answer" && cur.kind !== "smalltalk") { S.turns.push({ who: "you", text, q: cur.q, kind: cur.kind, spokeMs: unsent ? unsent.spokeMs : typed ? 0 : (listener && listener.spokeMs()) || own.ms, typed }); thread.turns.push({ q: cur.q, a: text }); }
   }
   if (thread && !thread.outcome && S.threads.includes(thread)) thread.outcome = "ended";
-  talking = false; turnId++; $("t-done").disabled = true; $("t-done").textContent = ui("done"); $("t-done").classList.remove("is-prominent");
+  talking = false; turnId++; $("t-done").disabled = true; doneLook();
   phase = "idle"; stopAsked = false;
   clearInterval(clock); clearInterval(endT); clearTimeout(watchdogT);
   cancelSpeech(); stopBarge(); stopListening(); $("reviewbox").hidden = true;
