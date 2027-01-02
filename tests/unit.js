@@ -7,7 +7,7 @@ import { extractProjects, nameOK } from "../js/projects.js";
 import { plan, checkResume } from "../js/planner.js";
 import { Brain } from "../js/brain.js";
 import { PERSONAS, SETS, counterpart, pText, ANON_INTRO } from "../js/personas.js";
-import { cleanWhisper, looped, prepareAccurate, prepareBest, bestState, startTake, pauseTake, pushFrame, writeLive, writeEarly, answerText, heardSoFar, takeMs, clearTake, accurateState, resetSlow } from "../js/accurate.js";
+import { cleanWhisper, looped, hears, prepareAccurate, prepareBest, bestState, startTake, pauseTake, pushFrame, writeLive, writeEarly, answerText, heardSoFar, takeMs, clearTake, accurateState, resetSlow } from "../js/accurate.js";
 import { guessLocale, UI_EN } from "../js/ui.js";
 import { NATURAL, naturalFor, naturalKey, naturalOf, naturalState, prepareNatural, primeNatural, leadFor } from "../js/natural.js";
 import { speak, cancelSpeech, isSpeaking } from "../js/voice.js";
@@ -468,8 +468,8 @@ for (const [said, terms] of [["I managed the whole team", ["Manager"]], ["we wer
 ok(bestAlt([{ transcript: "I wrote it in pie", confidence: 0.8 }, { transcript: "I wrote it in PostgreSQL", confidence: 0 }], HINTS) === "I wrote it in pie", "an alternative with no confidence given isn't picked for its skill");
 {
   // a stand-in for the model that reports how much audio it was given
-  let slow = false, say = (n) => `piece${n}`; const runs = [];
-  window.__fakeWhisper = () => { const w = { postMessage(m) { if (m.type === "drop" || m.type === "small") return; if (m.type === "best") return setTimeout(() => w.onmessage({ data: { type: "ready", model: "best" } })); if (m.type === "load") setTimeout(() => w.onmessage({ data: { type: "ready" } })); else { runs.push(m.audio.length); const n = runs.length; if (!slow) setTimeout(() => w.onmessage({ data: { type: "text", id: m.id, text: say(n) } })); } } }; return w; };
+  let slow = false, say = (n) => `piece${n}`; let fake = null; const runs = [], loads = [], langs = [];
+  window.__fakeWhisper = () => { const w = fake = { postMessage(m) { if (m.type === "drop" || m.type === "small") return; if (m.type === "best") return setTimeout(() => w.onmessage({ data: { type: "ready", model: "best" } })); if (m.type === "load") { loads.push(m.lang); setTimeout(() => w.onmessage({ data: { type: "ready", lang: m.lang } })); } else { runs.push(m.audio.length); langs.push(m.lang); const n = runs.length; if (!slow) setTimeout(() => w.onmessage({ data: { type: "text", id: m.id, text: say(n) } })); } } }; return w; };
   prepareAccurate(); await new Promise((r) => setTimeout(r, 20));
   const F = 4096, talk = (sec, v = 0.2) => { let n = Math.round(sec * 16000 / F); while (n--) pushFrame(new Float32Array(F).fill(v)); };
   const quiet = (sec) => talk(sec, 0.001), total = () => runs.reduce((a, b) => a + b, 0) / 16000;
@@ -528,6 +528,27 @@ ok(bestAlt([{ transcript: "I wrote it in pie", confidence: 0.8 }, { transcript: 
   ok(bestState() === "ready", "the stronger model takes over when it is ready", bestState());
   fresh(); talk(3); await answerText("", 30); fresh(); talk(3); await answerText("", 30);
   ok(bestState() === "failed" && accurateState() === "ready", "too slow twice: back to the small model, still listening", [bestState(), accurateState()]);
+  // Hindi has its own model; each language keeps its own state
+  slow = false; say = (n) => `take${n}`;
+  ok(hears("en") && hears("hi") && !hears("hinglish") && !hears("es"), "accurate listening is for English and Hindi");
+  prepareAccurate("hi"); ok(accurateState() === "loading", "Hindi isn't ready until its own model is", accurateState()); await settle();
+  ok(accurateState() === "ready" && loads.join() === "en,hi", "the Hindi model loads once asked for", loads);
+  fresh(); langs.length = 0; talk(3); t = await answerText(); ok(t === "take1" && langs.join() === "hi", "a Hindi answer goes to the Hindi model", { t, langs });
+  prepareAccurate("hinglish"); prepareAccurate("en"); ok(accurateState() === "ready" && loads.length === 2, "back to English without loading it again", loads);
+  fresh(); langs.length = 0; talk(3); await answerText(); ok(langs.join() === "en", "and English answers go to the English model", langs);
+  prepareBest(); await settle(); prepareAccurate("hi"); slow = true;
+  fresh(); talk(3); await answerText("", 30); fresh(); talk(3); await answerText("", 30);
+  ok(bestState() === "ready" && accurateState() === "slow", "slow Hindi doesn't turn off the stronger English model", [bestState(), accurateState()]);
+  prepareAccurate("en"); ok(accurateState() === "ready", "nor English listening", accurateState());
+  prepareAccurate("hi"); ok(accurateState() === "slow", "Hindi stays off for the rest of this interview"); prepareAccurate("en");
+  resetSlow(); prepareAccurate("hi"); ok(accurateState() === "ready", "a new interview tries Hindi again too", accurateState());
+  fresh(); talk(3); await answerText("", 30); prepareAccurate("en"); prepareAccurate("hi"); fresh(); talk(3); await answerText("", 30);
+  ok(accurateState() === "ready", "slow answers on either side of a language switch aren't two in a row", accurateState());
+  fake.onmessage({ data: { type: "progress", lang: "en", p: 0.5 } }); prepareAccurate("en"); ok(accurateState() === "ready", "a late download message doesn't undo ready", accurateState());
+  fake.onerror(); ok(accurateState() === "failed" && bestState() === "failed", "a worker that died is reported");
+  slow = false; prepareAccurate("hi"); await settle(); ok(accurateState() === "ready", "and the next ask starts a new one", accurateState());
+  prepareAccurate("en"); await settle(); ok(accurateState() === "ready", "for English too", accurateState()); clearTake();
+  ok(langOf("मैंने React और Node.js use करके dashboard बनाया, फिर PostgreSQL database connect किया") === "hi" && langOf("I built it in React") === "en", "Hindi with many English words is still Hindi");
 }
 
 // ---------- 17. a short resume: only a file is suspected of being a scan ----------

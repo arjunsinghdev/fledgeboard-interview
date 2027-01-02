@@ -1,8 +1,11 @@
-// Accurate listening (English): the answer's audio is kept and a speech model, run on this device in a
+// Accurate listening (English and Hindi): the answer's audio is kept and a speech model, run on this device in a
 // worker, writes it out while the person talks. Its words are the ones shown and used; the browser's
 // own, which are wrong far more often, only fill in until they arrive, or if the model can't run.
 // Nothing leaves the device but the one-time model download.
 let worker = null, state = "off", progress = 0, seq = 0;
+// state and progress are for the language being listened to; the others' wait here
+let lang = "en";
+const others = new Map();
 // the stronger model: "off" (not asked for), "loading", "ready" or "failed"
 let best = "off", bestP = 0, gpuOK = null, speed = 0.3; // speed: seconds of work per second of speech, lately
 const pending = new Map(), times = new Map(), listeners = new Set();
@@ -10,6 +13,8 @@ const emit = () => listeners.forEach((f) => { try { f(state, progress); } catch 
 
 export const canAccurate = () => typeof Worker !== "undefined" && !!(window.AudioContext || window.webkitAudioContext) && typeof WebAssembly === "object";
 export const accurateState = () => state;
+// the languages it can write; Hinglish isn't one: it is read in Latin letters, and the model writes Hindi in its own
+export const hears = (l) => l === "en" || l === "hi";
 export const bestState = () => best;
 export const bestProgress = () => bestP;
 // the stronger model needs a graphics chip that Chrome or Edge can use, and memory to spare
@@ -21,38 +26,50 @@ export function canBest() {
 }
 // starts the stronger model's one-time download, or its load from the browser's cache
 export function prepareBest() {
-  prepareAccurate();
+  prepareAccurate("en");
   if (!worker || best === "loading" || best === "ready") return;
   best = "loading"; bestP = 0; emit();
   worker.postMessage({ type: "best" });
 }
 // a new interview gives a slow device another chance
-export function resetSlow() { strikes = 0; if (state === "slow") { state = "ready"; emit(); } }
+export function resetSlow() { strikes = 0; others.forEach((v, l) => { if (v[0] === "slow") others.set(l, ["ready", 1]); }); if (state === "slow") { state = "ready"; emit(); } }
 export function onAccurate(f) { listeners.add(f); return () => listeners.delete(f); }
 
-// starts the one-time download and load; safe to call again
-export function prepareAccurate() {
-  if (!canAccurate() || worker) return;
+// sets what is true of one language, whether or not it is the one being listened to now
+function mark(l, st, p) {
+  if (l === lang) { state = st; progress = p; } else others.set(l, [st, p]);
+  emit();
+}
+// the worker itself is gone; the next ask starts a new one
+const allFailed = () => { try { worker.terminate(); } catch (e) {} worker = null; if (best !== "off") best = "failed"; others.forEach((v, l) => others.set(l, ["failed", 0])); state = "failed"; emit(); pending.forEach((r) => r(null)); pending.clear(); };
+// listens in this language from now on, and starts its one-time download and load; safe to call again
+export function prepareAccurate(l = "en") {
+  if (!canAccurate() || !hears(l)) return;
+  if (l !== lang) { others.set(lang, [state, progress]); lang = l; [state, progress] = others.get(l) || ["off", 0]; others.delete(l); speed = 0.3; strikes = 0; emit(); }
+  if (state !== "off" && state !== "failed") return;
   state = "loading"; progress = 0; emit();
-  try { worker = window.__fakeWhisper ? window.__fakeWhisper() : new Worker(new URL("./speech-worker.js", import.meta.url), { type: "module" }); }
-  catch (e) { state = "failed"; emit(); return; }
-  worker.onmessage = (e) => {
-    const m = e.data || {};
-    if (m.type === "progress") { if (m.model === "best") bestP = m.p; else progress = m.p; emit(); }
-    else if (m.type === "ready") { state = "ready"; progress = 1; speed = 0.3; if (m.model === "best") best = "ready"; emit(); }
-    else if (m.type === "nobest" || m.type === "lost") { best = "failed"; console.warn("[listening] the stronger model stopped:", m.error); emit(); }
-    else if (m.type === "failed") { state = "failed"; emit(); pending.forEach((r) => r(null)); pending.clear(); }
-    else if (m.type === "text" && pending.has(m.id)) { if (m.ms > 0) times.set(m.id, m.ms); pending.get(m.id)(m.text == null ? null : String(m.text)); pending.delete(m.id); }
-  };
-  worker.onerror = () => { state = "failed"; emit(); pending.forEach((r) => r(null)); pending.clear(); };
-  worker.postMessage({ type: "load" });
+  if (!worker) {
+    try { worker = window.__fakeWhisper ? window.__fakeWhisper() : new Worker(new URL("./speech-worker.js", import.meta.url), { type: "module" }); }
+    catch (e) { state = "failed"; emit(); return; }
+    worker.onmessage = (e) => {
+      const m = e.data || {}, of = m.lang || "en";
+      if (m.type === "progress") { if (m.model === "best") { bestP = m.p; emit(); } else if (of !== lang) { if ((others.get(of) || [])[0] === "loading") others.set(of, ["loading", m.p]); } else if (state === "loading") { progress = m.p; emit(); } }
+      else if (m.type === "ready") { if (m.model === "best") best = "ready"; if (of === lang) speed = 0.3; mark(of, "ready", 1); }
+      else if (m.type === "nobest" || m.type === "lost") { best = "failed"; console.warn("[listening] the stronger model stopped:", m.error); emit(); }
+      // the stronger model doesn't need the small one
+      else if (m.type === "failed") { console.warn("[listening] the model didn't load:", m.error); if (of !== "en" || best !== "ready") mark(of, "failed", 0); }
+      else if (m.type === "text" && pending.has(m.id)) { if (m.ms > 0) times.set(m.id, m.ms); pending.get(m.id)(m.text == null ? null : String(m.text)); pending.delete(m.id); }
+    };
+    worker.onerror = allFailed;
+  }
+  worker.postMessage({ type: "load", lang: l });
 }
 
 // one clip's words: "" when nothing was said in it, null when the model can't say
 function transcribe(audio) {
   if (state !== "ready") return { id: 0, words: Promise.resolve(null) };
   const id = ++seq, secs = audio.length / RATE, job = { id, at: loudAt, got: "", done: false };
-  job.words = new Promise((res) => { pending.set(id, res); worker.postMessage({ type: "run", id, audio }, [audio.buffer]); });
+  job.words = new Promise((res) => { pending.set(id, res); worker.postMessage({ type: "run", id, audio, lang }, [audio.buffer]); });
   job.words.then((t) => {
     job.got = t && !looped(t) ? cleanWhisper(t) : ""; job.done = true;
     const ms = times.get(id); times.delete(id);
@@ -168,7 +185,7 @@ export async function answerText(words = "", ms = 12000) {
     mine.forEach(drop);
     if (++strikes >= 2 && state === "ready") {
       // the stronger model is too much for this device: the small one may not be
-      if (best === "ready") { best = "failed"; strikes = 0; worker.postMessage({ type: "small" }); } else state = "slow";
+      if (best === "ready" && lang === "en") { best = "failed"; strikes = 0; worker.postMessage({ type: "small" }); } else state = "slow";
       emit();
     }
     return "";
