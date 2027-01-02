@@ -11,7 +11,7 @@ import { cleanWhisper, looped, hears, prepareAccurate, prepareBest, stopBest, be
 import { guessLocale, UI_EN } from "../js/ui.js";
 import { NATURAL, naturalFor, naturalKey, naturalOf, naturalState, prepareNatural, primeNatural, leadFor } from "../js/natural.js";
 import { speak, cancelSpeech, isSpeaking } from "../js/voice.js";
-import { LANGS, LOCALES, speechLang, inLang, TABLES, nodes, setLexLang } from "../js/lang.js";
+import { say, LANGS, LOCALES, speechLang, inLang, TABLES, nodes, setLexLang } from "../js/lang.js";
 import { roundFor } from "../js/planner.js";
 import { profile, match, summary, questions as bucketQs } from "../js/buckets.js";
 
@@ -203,6 +203,7 @@ ok(rephrase(qP, "en") !== qP.q && /for example/i.test(rephrase(qP, "en")), "a re
 
 // ---------- 8. when an answer ends ----------
 section("turn-taking");
+for (const l of ["en", "hinglish", "hi", "es", "pt", "fr", "de"]) ok(say("handsFree", l).length > 30 && (l === "en" || say("handsFree", l) !== say("handsFree", "en")), "the interviewer says nothing needs pressing: " + l, say("handsFree", l));
 ok(silenceNeeded("yes, I have") <= 2500, "short complete answer ends fast", silenceNeeded("yes, I have"));
 ok(silenceNeeded("so") === Infinity || silenceNeeded("so…") >= 6000, "'so…' waits longer", silenceNeeded("so…"));
 ok(silenceNeeded("So I started with the design and.") >= 6000 && silenceNeeded("So I started with the design.") <= 5000, "a full stop after 'and' doesn't end the answer", silenceNeeded("So I started with the design and."));
@@ -552,6 +553,17 @@ ok(bestAlt([{ transcript: "I wrote it in pie", confidence: 0.8 }, { transcript: 
   slow = false; prepareAccurate("hi"); await settle(); ok(accurateState() === "ready", "and the next ask starts a new one", accurateState());
   prepareAccurate("en"); await settle(); ok(accurateState() === "ready", "for English too", accurateState()); clearTake();
   ok(langOf("मैंने React और Node.js use करके dashboard बनाया, फिर PostgreSQL database connect किया") === "hi" && langOf("I built it in React") === "en", "Hindi with many English words is still Hindi");
+}
+
+// ---------- the browser voice: some browsers report the end of a sentence twice ----------
+section("browser voice");
+if (window.speechSynthesis) {
+  const { speak } = await import("../js/voice.js"), said = [], real = speechSynthesis.speak; let on = 0, over = 0;
+  speechSynthesis.speak = (u) => { said.push(u.text); if (on++) over++; setTimeout(() => { on--; u.onend(); u.onend(); }, 400); };
+  await speak("One is here. Two is here. Three is here.", { lang: "en" });
+  await new Promise((r) => setTimeout(r, 500));
+  speechSynthesis.speak = real;
+  ok(said.join("|") === "One is here.|Two is here.|Three is here." && !over, "sentences are said once, in order, never two at a time", { said, over });
 }
 
 // ---------- 17. a short resume: only a file is suspected of being a scan ----------

@@ -131,6 +131,11 @@ export const L = {
     hinglish: "Yeh {role} ke liye ek practice round hai{at}. Main aapke kaam aur experience ke baare mein poochunga, aur end mein aap bhi questions pooch sakte ho.",
     hi: "यह {role} के लिए एक प्रैक्टिस राउंड है{at}। मैं आपके काम और अनुभव के बारे में पूछूँगा, और आख़िर में आप भी सवाल पूछ सकते हैं।"
   },
+  handsFree: {
+    en: "You don't need to press anything. When you've finished an answer, just stop talking and I'll reply.",
+    hinglish: "Kuch press karne ki zaroorat nahi hai. Answer khatam ho jaaye toh bas ruk jaana, phir agla question aa jaayega.",
+    hi: "आपको कुछ दबाने की ज़रूरत नहीं है। जवाब पूरा हो जाए तो बस रुक जाइए, फिर अगला सवाल आ जाएगा।"
+  },
   at: { en: ", in the style of an interview at {company}", hinglish: ", {company} ke interview ke style mein", hi: ", {company} के इंटरव्यू की शैली में" },
   open: {
     en: ["Let's start. Tell me a bit about yourself, and what you're looking for next.", "To start, walk me through your background and what brings you here."],

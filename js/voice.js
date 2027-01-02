@@ -117,7 +117,8 @@ function speakBrowser(text, { voiceName, gender = "", lang = "en", locale = "", 
     stopSpeak = () => { speechSynthesis.cancel(); finish(); };
     let current = null;
     const next = (u) => {
-      if (u && u !== current) return; // a late event from an earlier sentence
+      if (u && u !== current) return; // a late event from an earlier sentence, or a second one from this
+      current = null;
       clearTimeout(guard);
       if (done) return;
       if (i >= parts.length) return finish();

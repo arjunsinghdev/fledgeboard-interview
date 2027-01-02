@@ -139,6 +139,11 @@
               <span class="label" data-i="yourInterviewer">Your interviewer</span>
               <div class="seg sets" id="sets" role="radiogroup" aria-label="Interviewers" data-i-al="alSets"></div>
               <div class="personas" role="radiogroup" aria-label="Interviewer" data-i-al="alInterviewer" id="personas"></div>
+              <span class="label" data-i="turns">Turn-taking</span>
+              <div class="pace" role="radiogroup" aria-label="Turn-taking" data-i-al="alTurns" id="pace">
+                <button type="button" role="radio" data-v="auto"><b data-i="natural">Natural conversation</b><span data-i="naturalWhy">Just stop talking and the interviewer replies. Nothing to press. Pause to think anytime; keep talking to carry on.</span></button>
+                <button type="button" role="radio" data-v="own"><b data-i="ownPace">Talk at your own pace</b><span data-i="ownPaceWhy">Nothing moves on by itself. The next question comes when you press Done (or Enter).</span></button>
+              </div>
               <span class="label" data-i="length">Length</span>
               <div class="seg" role="radiogroup" aria-label="Length" data-i-al="alLength" id="len">
                 <button type="button" role="radio" data-v="15" data-i="min15">15 min</button><button type="button" role="radio" data-v="30" data-i="min30">30 min</button><button type="button" role="radio" data-v="45" data-i="min45">45 min</button>
@@ -160,11 +165,6 @@
               <span class="label" data-i="howHard">How hard</span>
               <div class="seg" role="radiogroup" aria-label="How hard" data-i-al="alHard" id="style">
                 <button type="button" role="radio" data-v="friendly" data-i="friendly">Friendly</button><button type="button" role="radio" data-v="realistic" data-i="realistic">Realistic</button><button type="button" role="radio" data-v="tough" data-i="tough">Tough</button>
-              </div>
-              <span class="label" data-i="turns">Turn-taking</span>
-              <div class="pace" role="radiogroup" aria-label="Turn-taking" data-i-al="alTurns" id="pace">
-                <button type="button" role="radio" data-v="auto"><b data-i="natural">Natural conversation</b><span data-i="naturalWhy">The interviewer notices when you've finished and replies. Pause to think anytime; keep talking to carry on.</span></button>
-                <button type="button" role="radio" data-v="own"><b data-i="ownPace">Talk at your own pace</b><span data-i="ownPaceWhy">Nothing moves on by itself. The next question comes when you press Done (or Enter).</span></button>
               </div>
               <label class="check"><input type="checkbox" id="review" data-i="reviewEach"> Let me check each answer's text before it counts</label>
             </div>
@@ -210,7 +210,7 @@
         <div class="talk__bar">
           <span class="chip" id="t-count" data-i="warmup">Warm-up</span>
           <span class="chip chip--soft" id="t-tier"></span>
-          <button class="chip chip--btn" type="button" id="t-pace" aria-label="Switch turn-taking" data-i-al="alPace" data-i="naturalShort">Natural</button>
+          <button class="chip chip--btn" type="button" id="t-pace" data-i="chipAuto">Replies by itself</button>
           <span class="timer" id="t-time" aria-live="off">30:00</span>
         </div>
         <div class="stage">

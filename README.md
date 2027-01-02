@@ -32,8 +32,8 @@ follows up on what you actually said, and at the end shows you what to fix.
 - **A human voice.** In English each interviewer has their own natural voice, made on your device by a small
   speech model (Phonon). It downloads once, about 70 MB. Until it's ready, on phones unless you pick it, and
   in the other languages, the best voice your browser has is used.
-- **Natural turn-taking.** It knows when you've finished from your pauses, or you can talk at your own pace
-  and press Done.
+- **Nothing to press.** Stop talking and it replies; it knows when you've finished from your pauses. Or choose
+  to talk at your own pace, and it waits until you press Done.
 - **Hears you better.** For English and Hindi on computers, a speech model on your device writes out what you say
   while you talk, and those are the words that count. A small one (TinyASR, by Telegram, 32 to 36 MB a language) loads by itself.
   For English, where Chrome or Edge can use the graphics chip, a stronger one (Cohere Transcribe 2 Nano, about
